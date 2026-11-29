@@ -2,7 +2,11 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntryState,
+    ConfigEntryStore,
+)
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -311,6 +315,14 @@ async def test_reconfigure_reloads_a_loaded_entry_without_replacing_entities(
     old_runtime.cursors["satellite-a"] = 42
     turn = old_runtime.ledger.open_voice("satellite-a")
     await old_runtime._save()
+    if not same_endpoint:
+        await old_runtime.store.async_save(
+            {
+                "version": 1,
+                "turns": [{"turn_id": turn.turn_id, "satellite": "satellite-a"}],
+                "cursors": {"satellite-a": 42},
+            }
+        )
     subscriptions = {}
 
     async def events(satellite, *, after_event_id):
@@ -372,50 +384,135 @@ async def test_reconfigure_reloads_a_loaded_entry_without_replacing_entities(
         for call in client.event.await_args_list
     ] == ([(turn.turn_id, "turn_superseded")] if same_endpoint else [])
     if not same_endpoint:
+        legacy = await Store(hass, 1, old_runtime.store.key).async_load()
+        assert legacy["endpoint_generation"] == 0 < entry.data["endpoint_generation"]
+        assert legacy["turns"] == [
+            {"turn_id": turn.turn_id, "satellite": "satellite-a"}
+        ]
+        assert legacy["cursors"] == {"satellite-a": 42}
         subscriptions.clear()
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         assert subscriptions == {"satellite-a": 1, "satellite-b": 0}
 
 
-@pytest.mark.parametrize("window", ["before_reload", "after_reload", "reset_failure"])
-async def test_endpoint_change_is_safe_for_rollback_and_reupgrade(
-    runtime_entry, client, window
+@pytest.mark.parametrize("old_writer", [False, True], ids=["bound", "legacy"])
+async def test_crash_with_stale_config_does_not_import_another_endpoints_state(
+    runtime_entry, client, old_writer
 ):
-    from custom_components.assist_live import Runtime
-
     hass, entry, _, _ = runtime_entry
-    old_runtime = entry.runtime_data
-    legacy = Store(hass, 1, f"assist_live.{entry.entry_id}.turns")
-    satellite = "satellite-a"
-    turn_a = old_runtime.ledger.open_voice(satellite)
-    old_runtime.cursors[satellite] = 42
-    await old_runtime._save()
-    original = await legacy.async_load()
-    assert original["turns"] == [{"turn_id": turn_a.turn_id, "satellite": satellite}]
-    assert original["cursors"] == {satellite: 42}
-
-    # The old writer emits these fields and does not preserve unknown fields.
-    original = {
-        name: original[name]
-        for name in ("version", "turns", "cursors", "fallback_metadata")
-        if name in original
-    }
-    await legacy.async_save(original)
-    initial_upgrade = Runtime(hass, entry, client)
-    await initial_upgrade._restore_saved(await initial_upgrade.store.async_load())
-    assert initial_upgrade.cursors == {satellite: 42}
-    client.event.reset_mock()
-
+    config_store = hass.config_entries._store
+    await config_store.async_save(hass.config_entries._data_to_save())
+    runtime = entry.runtime_data
+    runtime.cursors["satellite-a"] = 42
+    turn_a = runtime.ledger.open_voice("satellite-a")
+    await runtime._save()
     validator = AsyncMock()
     validator.bindings.return_value = [
         {"satellite": s} for s in entry.data["satellites"].values()
     ]
+
+    async def reconfigure(url):
+        flows = hass.config_entries.flow
+        form = await flows.async_init(
+            "assist_live",
+            context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+        )
+        result = await flows.async_configure(form["flow_id"], {"url": url})
+        assert result["reason"] == "reconfigure_successful"
+        await hass.async_block_till_done()
+
     with (
         patch(
             "custom_components.assist_live.config_flow.AssistLiveClient",
             return_value=validator,
         ),
+        patch("custom_components.assist_live.AssistLiveClient", return_value=client),
+        patch.object(config_store, "async_delay_save"),
+    ):
+        await reconfigure("https://second.example")
+        runtime = entry.runtime_data
+        runtime.cursors["satellite-a"] = 500
+        turn = runtime.ledger.open_voice("satellite-a")
+        await runtime._save()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        if old_writer:
+            await runtime.store.async_save(
+                {
+                    "version": 1,
+                    "turns": [{"turn_id": turn.turn_id, "satellite": "satellite-a"}],
+                    "cursors": {"satellite-a": 500},
+                    "endpoint_generation": 1,
+                }
+            )
+
+        disk = await ConfigEntryStore(hass).async_load()
+        original = next(
+            row["data"] for row in disk["entries"] if row["entry_id"] == entry.entry_id
+        )
+        assert original["url"] == "https://server.example"
+        hass.config_entries.async_update_entry(entry, data=original)
+        client.event.reset_mock()
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.runtime_data.cursors == {"satellite-a": 42}
+        assert [call.args[0].turn_id for call in client.event.await_args_list] == [
+            turn_a.turn_id
+        ]
+        client.event.reset_mock()
+        await reconfigure("https://third.example")
+
+    assert entry.data["endpoint_generation"] == 2
+    assert entry.runtime_data.cursors == {}
+    assert all(
+        call.args[0].turn_id != turn.turn_id for call in client.event.await_args_list
+    )
+
+
+@pytest.mark.parametrize("duplicate_during", ["validation", "store_write"])
+async def test_duplicate_reconfigure_preserves_current_turn_store(
+    runtime_entry, duplicate_during
+):
+    hass, entry, _, _ = runtime_entry
+    runtime = entry.runtime_data
+    runtime.cursors["satellite-a"] = 42
+    runtime.ledger.open_voice("satellite-a")
+    await runtime._save()
+    snapshot = await runtime.store.async_load()
+    if duplicate_during == "store_write":
+        snapshot = {
+            key: value
+            for key, value in snapshot.items()
+            if key != "endpoint_generation"
+        }
+        await runtime.store.async_save(snapshot)
+    url = "https://second.example"
+    duplicate = MockConfigEntry(
+        domain="assist_live", data={"url": url, "token": entry.data["token"]}
+    )
+    validator = AsyncMock()
+    validator.bindings.return_value = [
+        {"satellite": s} for s in entry.data["satellites"].values()
+    ]
+    save = Store.async_save
+
+    async def save_with_competing_entry(store, data):
+        await save(store, data)
+        if (
+            duplicate_during == "store_write"
+            and store.key == runtime.store.key
+            and hass.config_entries.async_get_entry(duplicate.entry_id) is None
+        ):
+            duplicate.add_to_hass(hass)
+
+    if duplicate_during == "validation":
+        validator.close.side_effect = lambda: duplicate.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.assist_live.config_flow.AssistLiveClient",
+            return_value=validator,
+        ),
+        patch.object(Store, "async_save", save_with_competing_entry),
         patch.object(hass.config_entries, "async_schedule_reload"),
     ):
         flows = hass.config_entries.flow
@@ -423,62 +520,53 @@ async def test_endpoint_change_is_safe_for_rollback_and_reupgrade(
             "assist_live",
             context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
         )
-        new_data = {"url": "https://other.example"}
-        if window == "reset_failure":
-            with patch.object(Store, "async_save", new=AsyncMock()) as save:
-                result = await flows.async_configure(form["flow_id"], new_data)
-            assert result["errors"] == {"base": "turn_store_write_failed"}
-            assert entry.data["url"] == "https://server.example"
-            assert await legacy.async_load() == original
-            save.assert_awaited_once()
-            return
-        result = await flows.async_configure(form["flow_id"], new_data)
-        assert result["reason"] == "reconfigure_successful"
+        result = await flows.async_configure(form["flow_id"], {"url": url})
 
-    old_runtime.cursors[satellite] = 43
-    await old_runtime._save()
+    assert result["reason"] == "already_configured"
+    assert entry.data["url"] == "https://server.example"
+    assert await Store(hass, 1, runtime.store.key).async_load() == snapshot
+
+
+@pytest.mark.parametrize("generation", [None, 4, 3], ids=["v1", "match", "mismatch"])
+async def test_legacy_turn_store_is_bound_once_on_upgrade(
+    runtime_entry, client, generation
+):
+    hass, entry, _, _ = runtime_entry
+    satellite = "satellite-a"
+    turn = entry.runtime_data.ledger.open_voice(satellite)
     assert await hass.config_entries.async_unload(entry.entry_id)
-    if window == "after_reload":
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        runtime = entry.runtime_data
-        runtime.cursors[satellite] = 5
-        turn_b = runtime.ledger.open_voice(satellite)
-        await runtime._save()
-        assert await hass.config_entries.async_unload(entry.entry_id)
-
-    # The old reader ignores the generation and uses the top-level fields.
-    saved = await legacy.async_load()
-    assert saved["cursors"].get(satellite, 0) < 42, "rollback read an A cursor on B"
-    assert all(row["turn_id"] != turn_a.turn_id for row in saved["turns"])
-    rolled_back = Runtime(hass, entry, client)
-    rollback_turn = rolled_back.ledger.open_voice(satellite)
-    await legacy.async_save(
-        {
-            "version": 1,
-            "turns": [{"turn_id": rollback_turn.turn_id, "satellite": satellite}],
-            "cursors": {satellite: 7},
-        }
-    )
-
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.runtime_data.cursors == {satellite: 7}
-    assert entry.data["endpoint_generation"] == 1
-    superseded = {
-        call.args[0].turn_id
-        for call in client.event.await_args_list
-        if call.args[0].stage == "turn_superseded"
+    snapshot = {
+        "version": 1,
+        "turns": [{"turn_id": turn.turn_id, "satellite": satellite}],
+        "cursors": {satellite: 42},
     }
-    assert superseded == (
-        {turn_b.turn_id, rollback_turn.turn_id}
-        if window == "after_reload"
-        else {rollback_turn.turn_id}
-    )
+    suffix = "turns"
+    if generation is not None:
+        snapshot["endpoint_generation"] = generation
+        suffix = "turns_endpoint"
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, "endpoint_generation": 4, "endpoint_storage": True},
+        )
+    await Store(hass, 1, f"assist_live.{entry.entry_id}.{suffix}").async_save(snapshot)
     client.event.reset_mock()
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    assert entry.runtime_data.cursors == {satellite: 7}
-    assert all(
-        call.args[0].stage != "turn_superseded" for call in client.event.await_args_list
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    restored = generation != 3
+    assert entry.runtime_data.cursors == ({satellite: 42} if restored else {})
+    assert [
+        (call.args[0].turn_id, call.args[0].data.get("reason"))
+        for call in client.event.await_args_list
+    ] == ([(turn.turn_id, "restart")] if restored else [])
+    saved = await entry.runtime_data.store.async_load()
+    assert saved["endpoint_generation"] == (0 if generation is None else 4)
+
+    # Change only the URL while the old generation and store remain in place.
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "url": "https://other.example"}
     )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.runtime_data.cursors == {}
 
 
 async def test_satellite_state_updates_only_its_own_turn(runtime_entry):
@@ -496,13 +584,10 @@ async def test_satellite_state_updates_only_its_own_turn(runtime_entry):
     assert "satellite_state" not in runtime.ledger.latest["satellite-a"].stages
 
 
-async def test_cancelled_store_write_finishes_before_legacy_reset(runtime_entry):
-    from custom_components.assist_live.turn_storage import reset_legacy_turn_store
-
-    hass, entry, _, _ = runtime_entry
+async def test_cancelled_store_write_finishes_before_next_save(runtime_entry):
+    _, entry, _, _ = runtime_entry
     runtime = entry.runtime_data
-    await hass.async_block_till_done()
-    entered, release, resetting = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    entered, release, writing_next = asyncio.Event(), asyncio.Event(), asyncio.Event()
     save = runtime.store.async_save
 
     async def write_on_a(data):
@@ -510,38 +595,41 @@ async def test_cancelled_store_write_finishes_before_legacy_reset(runtime_entry)
         await release.wait()
         await save(data)
 
-    async def reset_for_b():
-        resetting.set()
-        async with runtime._save_lock:
-            await reset_legacy_turn_store(hass, entry.entry_id, generation=1)
+    async def next_save():
+        writing_next.set()
+        runtime.cursors["satellite-a"] = 43
+        await runtime._save()
 
     runtime.cursors["satellite-a"] = 42
     writer = None
 
     async def save_on_a(data):
         nonlocal writer
-        writer = asyncio.create_task(write_on_a(data))
-        await asyncio.shield(writer)
+        if data["cursors"] == {"satellite-a": 42}:
+            writer = asyncio.create_task(write_on_a(data))
+            await asyncio.shield(writer)
+        else:
+            await save(data)
 
     with patch.object(runtime.store, "async_save", side_effect=save_on_a):
         saving = asyncio.create_task(runtime._save())
         await entered.wait()
         saving.cancel()
-        resetting_task = asyncio.create_task(reset_for_b())
+        subsequent_save = asyncio.create_task(next_save())
         try:
-            await resetting.wait()
+            await writing_next.wait()
             assert not saving.done(), (
                 "the write lock was released before the write ended"
             )
         finally:
             release.set()
             await asyncio.gather(saving, return_exceptions=True)
-            await resetting_task
+            await subsequent_save
             assert writer is not None
             await writer
 
     assert saving.cancelled()
-    assert (await runtime.store.async_load())["cursors"] == {}
+    assert (await runtime.store.async_load())["cursors"] == {"satellite-a": 43}
 
 
 @pytest.mark.parametrize("state", [STATE_UNAVAILABLE, STATE_UNKNOWN])

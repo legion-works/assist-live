@@ -992,6 +992,7 @@ async def test_runtime_subscribes_each_key_before_first_turn(hass, client):
     entry = MockConfigEntry(
         domain="assist_live",
         data={
+            "url": "https://server.example",
             "satellites": {"device-a": "satellite-a", "device-b": "satellite-b"},
             "pipeline_selects": {},
         },
@@ -1194,6 +1195,7 @@ def runtime_entry(monkeypatch):
     return MockConfigEntry(
         domain="assist_live",
         data={
+            "url": "https://server.example",
             "satellites": {"device-a": "satellite-a", "device-b": "satellite-b"},
             "pipeline_selects": {},
         },
@@ -1289,11 +1291,10 @@ async def test_event_cursors_are_debounced_and_resume_after_restart(
             ):
                 await runtime._maintenance(None)
             assert save.await_count == 1
-            assert save.call_args.args[0] == {
-                "version": 1,
-                "turns": [],
-                "cursors": {"satellite-a": 11, "satellite-b": 22},
-            }
+            snapshot = save.call_args.args[0]
+            assert snapshot["version"] == 1
+            assert snapshot["turns"] == []
+            assert snapshot["cursors"] == {"satellite-a": 11, "satellite-b": 22}
     finally:
         await runtime.stop()
     for event in entered.values():
@@ -1388,11 +1389,10 @@ async def test_corrupt_store_keeps_valid_entries(hass, client, runtime_entry):
         assert runtime.cursors == {"satellite-a": 7}
         assert client.event.call_args.args[0].turn_id == turn_id
         await runtime._save()
-        assert await runtime.store.async_load() == {
-            "version": 1,
-            "turns": [],
-            "cursors": {"satellite-a": 7},
-        }
+        snapshot = await runtime.store.async_load()
+        assert snapshot["version"] == 1
+        assert snapshot["turns"] == []
+        assert snapshot["cursors"] == {"satellite-a": 7}
     finally:
         await runtime.stop()
 
@@ -1777,13 +1777,14 @@ def test_real_store_file_failure_is_detected_and_raises_repair(tmp_path):
             hass = HomeAssistant(sys.argv[1])
             await ir.async_get(hass).async_load()
             entry = SimpleNamespace(entry_id="disk-test", options={}, data={
+                "url": "https://server.example",
                 "satellites": {"device-a": "satellite-a"}, "pipeline_selects": {},
             })
             runtime = Runtime(hass, entry, Client())
             assert type(runtime.store) is Store
             now = [100.0]
             runtime.clock = lambda: now[0]
-            initial = {"version": 1, "turns": [], "cursors": {}}
+            initial = runtime._saved_state()
             await runtime.store.async_save(initial)
             assert await runtime.store.async_load() == initial
             path = Path(runtime.store.path)

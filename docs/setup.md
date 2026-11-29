@@ -174,7 +174,7 @@ TTS uses a finalized voice turn or opens a `tts_only` turn.
 A new STT request or announcement supersedes an unfinished turn of the same satellite only.
 
 A follow-up uses the previous turn as its parent only if the server opened that turn and it closed with `playback_end`.
-The new turn must open less than 10 s after HA received that event.
+The new turn must open less than 10 s after HA receives the last marker necessary to close the previous turn.
 At 10 s, it has no parent. A superseded turn cannot become a parent.
 The 120 s limit and HA restart also prevent a turn from becoming a parent.
 Unavailable conversation IDs stay null.
@@ -182,12 +182,14 @@ Unavailable conversation IDs stay null.
 The integration starts one event subscription for each key before the forwarding entities become available.
 After a connection failure, the subscription starts again with its last event cursor for the same endpoint.
 
-The HA store keeps one cursor for each satellite key, with the open turn IDs for that endpoint.
-When reconfiguration changes the normalized endpoint, the integration increases its endpoint generation.
-On reload, it discards the previous cursors and open turn IDs.
+The HA store keeps a cursor for each satellite key and the open turn IDs.
+The integration reads these values only for the same server endpoint.
 An equivalent URL or token-only reauthentication keeps this state.
-If you change the server URL while an older integration version is installed, an upgrade can keep an incorrect event position.
-After the upgrade, reconfigure with a different URL and then the correct one to set it again.
+If HA rejects a URL change, the saved state does not change.
+
+The store also keeps a generation number for earlier versions of the integration that check this number.
+When the endpoint changes, the new generation is higher than the numbers in the configuration and the turn store.
+The saved state for the previous endpoint keeps its generation. Versions that check the generation do not use that state for the new endpoint.
 
 Cursor-only writes occur at most one time in 5 s. Turn changes save immediately before audio forwarding.
 When HA removes the entry from service, it saves pending cursor changes.
@@ -197,7 +199,14 @@ The next 1 s maintenance tick writes the batch after the 5 s interval.
 The protocol has no subscription-ready acknowledgement.
 Stored event replay supplies events during connection setup.
 
-Only a device `playback_end` with the correct turn ID or the 120 s deadline closes a turn.
+To close on playback, a `voice` turn must have a reply boundary and a `playback_start` and `playback_end` for that turn.
+The reply boundary is the earliest timestamp of `stt_final`, `stt_final_received`, or a `tts_` marker other than `tts_failed`.
+The start timestamp must be after the reply boundary. The end timestamp must be at or after the start timestamp.
+The order of receipt does not change these timestamp checks.
+
+A `tts_only` turn, such as an announcement, can close on `playback_end` alone.
+A new turn can supersede an open turn for the same satellite. An open turn also has a 120 s limit.
+
 The public HA `idle` state does not close it.
 HA state observations use proxy quality. Integration timestamps use measured quality.
 The server checks record completeness from the necessary `stage` values.

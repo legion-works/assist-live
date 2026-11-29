@@ -6,14 +6,13 @@ import probatio as vol
 from assist_live_client import AssistLiveClient
 from assist_live_client.protocol import ProtocolError
 from homeassistant import config_entries
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.loader import async_get_integration
-from yarl import URL
 
 from .const import (
     CONF_ENDPOINT_GENERATION,
@@ -22,40 +21,15 @@ from .const import (
     CONF_NOTIFY_TTS_FAILURE,
     DOMAIN,
 )
+from .endpoint import request_key
 from .settings import effective_settings
-from .turn_storage import reset_legacy_turn_store, turn_store_lock
-
-
-def request_key(url: str) -> tuple[str, str, int | None, str] | None:
-    """Give the server request that the duplicate check compares.
-
-    The pinned client removes a trailing "/" from the URL text, adds the API
-    path, and then parses the full URL with yarl (client.py:55 and :94).
-    This key uses the same steps for the bindings request of the flow. Thus
-    two URLs are equal only if the client sends the request to the same
-    scheme, encoded host, port, and path. The case of the scheme and host changes
-    only where yarl makes it lowercase. The port is the port of the
-    connection, so an explicit default port gives the same key.
-    """
-    try:
-        submitted = URL(url)
-        request = URL(url.rstrip("/") + "/v1/bindings")
-    except ValueError:
-        return None
-    # The client refuses these URLs (client.py:47-53), and the flow then
-    # reports invalid_url. Thus the duplicate check does not compare them.
-    if (
-        submitted.scheme not in {"http", "https"}
-        or submitted.user
-        or submitted.query
-        or submitted.fragment
-    ):
-        return None
-    # The key uses the encoded host, as the aiohttp connector does. Reading the
-    # decoded host can raise UnicodeError for a malformed international name.
-    if not request.raw_host:
-        return None
-    return (request.scheme, request.raw_host, request.port, request.raw_path)
+from .turn_storage import (
+    mark_legacy_state,
+    save_turn_state,
+    stored_generation,
+    turn_store,
+    turn_store_lock,
+)
 
 
 def destination(iot_class: str | None) -> str:
@@ -377,6 +351,21 @@ class AssistLiveConfigFlow(config_entries.ConfigFlow, domain="assist_live"):
             ),
         )
 
+    def _endpoint_change_error(
+        self,
+        entry: config_entries.ConfigEntry,
+        original_url: str,
+        url: str,
+        token: str,
+        bindings: set[str],
+    ) -> str | None:
+        if entry.data["token"] != token or entry.data["url"] != original_url:
+            return "server_changed"
+        if not _bindings_match(entry, bindings):
+            return "wrong_server"
+        self._abort_if_configured(url, token, except_entry_id=entry.entry_id)
+        return None
+
     async def _async_update_endpoint(
         self,
         entry: config_entries.ConfigEntry,
@@ -386,28 +375,63 @@ class AssistLiveConfigFlow(config_entries.ConfigFlow, domain="assist_live"):
         bindings: set[str],
     ) -> str | None:
         async with turn_store_lock(self.hass, entry.entry_id):
-            if entry.data["token"] != token or entry.data["url"] != original_url:
-                return "server_changed"
-            if not _bindings_match(entry, bindings):
-                return "wrong_server"
-            self._abort_if_configured(url, token, except_entry_id=entry.entry_id)
+            if error := self._endpoint_change_error(
+                entry, original_url, url, token, bindings
+            ):
+                return error
             changes: dict[str, Any] = {"url": url.rstrip("/")}
-            if request_key(url) != request_key(original_url):
-                generation = entry.data.get(CONF_ENDPOINT_GENERATION, 0) + 1
-                # Clear the fields before HA can save the new URL.
-                # The lock keeps the old runtime from replacing them.
+            switching = request_key(url) != request_key(original_url)
+            legacy_store = turn_store(self.hass, entry.entry_id)
+            legacy = marked = None
+            if switching:
                 try:
-                    await reset_legacy_turn_store(self.hass, entry.entry_id, generation)
+                    legacy = await legacy_store.async_load()
+                    scoped = await turn_store(
+                        self.hass, entry.entry_id, scoped=True
+                    ).async_load()
                 except HomeAssistantError, OSError:
                     return "turn_store_write_failed"
-                if entry.data["token"] != token:
-                    return "server_changed"
-                self._abort_if_configured(url, token, except_entry_id=entry.entry_id)
-                changes[CONF_ENDPOINT_GENERATION] = generation
+                generation = stored_generation(entry.data)
+                # The config can be older than either saved snapshot.
+                changes[CONF_ENDPOINT_GENERATION] = (
+                    max(
+                        generation, stored_generation(legacy), stored_generation(scoped)
+                    )
+                    + 1
+                )
                 changes[CONF_ENDPOINT_STORAGE] = True
-            if self.hass.config_entries.async_update_entry(
-                entry, data={**entry.data, **changes}
-            ):
+                marked = mark_legacy_state(legacy, generation)
+            staged = committed = False
+            try:
+                if marked is not None:
+                    if self.hass.state is CoreState.stopping:
+                        return "turn_store_write_failed"
+                    # The rollback reader treats unmarked legacy rows as its
+                    # own state. Keep the rows, but mark their old generation.
+                    staged = True
+                    try:
+                        await save_turn_state(legacy_store, marked)
+                        if (
+                            await turn_store(self.hass, entry.entry_id).async_load()
+                            != marked
+                        ):
+                            return "turn_store_write_failed"
+                    except HomeAssistantError, OSError:
+                        return "turn_store_write_failed"
+                if switching and (
+                    error := self._endpoint_change_error(
+                        entry, original_url, url, token, bindings
+                    )
+                ):
+                    return error
+                updated = self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, **changes}
+                )
+                committed = True
+            finally:
+                if staged and not committed and legacy is not None:
+                    await save_turn_state(legacy_store, legacy)
+            if updated:
                 self.hass.config_entries.async_schedule_reload(entry.entry_id)
             return None
 

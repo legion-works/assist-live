@@ -95,6 +95,67 @@ async def test_end_first_reply_uses_pair_completion_time(
     assert followup.parent_turn_id == (turn.turn_id if has_parent else None)
 
 
+@pytest.mark.parametrize("boundary_source", ["server", "local", "earlier_server"])
+@pytest.mark.parametrize("followup_time, has_parent", [(13.999, True), (14.0, False)])
+async def test_late_reply_boundary_completes_buffered_pair_once(
+    ledger, monkeypatch, boundary_source, followup_time, has_parent
+):
+    now = 0.0
+    ledger.clock = lambda: now
+    turn = ledger.open_voice("satellite-a")
+    assert await ledger.connect(turn)
+    record = ledger.records[turn.turn_id]
+    if boundary_source == "earlier_server":
+        observe(ledger, turn, "stt_final", 25, source="server")
+    now = 1.0
+    observe(ledger, turn, "playback_start", 20)
+    now = 2.0
+    observe(ledger, turn, "playback_end", 30)
+    assert ledger.current(turn.satellite) == turn
+
+    now = 4.0
+    if boundary_source == "local":
+        monkeypatch.setattr(
+            "custom_components.assist_live.ledger.time.time_ns", lambda: 10
+        )
+        ledger.mark(turn.turn_id, "stt_final_received")
+    else:
+        observe(ledger, turn, "stt_final", 10, source="server")
+    assert record.closed == 4.0
+    assert record.closed_by == "playback_end"
+    assert ledger.current(turn.satellite) is None
+
+    now = 5.0
+    observe(ledger, turn, "stt_final", 9, source="server")
+    assert record.closed == 4.0
+    now = followup_time
+    followup = ledger.open_voice(turn.satellite)
+    assert followup.parent_turn_id == (turn.turn_id if has_parent else None)
+
+
+@pytest.mark.parametrize("boundary_source", ["server", "local"])
+def test_reply_boundary_at_turn_limit_does_not_close_on_playback(
+    ledger, monkeypatch, boundary_source
+):
+    now = 0.0
+    ledger.clock = lambda: now
+    turn = ledger.open_voice("satellite-a")
+    record = ledger.records[turn.turn_id]
+    now = 1.0
+    observe(ledger, turn, "playback_start", 20)
+    observe(ledger, turn, "playback_end", 30)
+    now = 120.0
+    if boundary_source == "local":
+        monkeypatch.setattr(
+            "custom_components.assist_live.ledger.time.time_ns", lambda: 10
+        )
+        ledger.mark(turn.turn_id, "stt_final_received")
+    else:
+        observe(ledger, turn, "stt_final", 10, source="server")
+    assert ledger.current(turn.satellite) is None
+    assert record.closed_by == "turn_limit"
+
+
 @pytest.mark.parametrize("start", [None, 5])
 def test_unmatched_or_early_playback_end_does_not_close(ledger, start):
     now = 0.0

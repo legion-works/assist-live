@@ -38,6 +38,7 @@ from .const import (
     DOMAIN,
     HEALTH_TIMEOUT,
 )
+from .endpoint import endpoint_id
 from .ledger import TurnLedger
 from .repairs import (
     event_stream_issue,
@@ -55,8 +56,8 @@ from .settings import FallbackMetadata, effective_settings
 from .stt_hints import STTHints
 from .turn_storage import (
     SavedState,
-    reset_legacy_turn_store,
     save_turn_state,
+    stored_generation,
     turn_store,
     turn_store_lock,
 )
@@ -76,9 +77,11 @@ class Runtime:
         self.entry = entry
         self.client = client
         # The entry can change before this runtime saves its final state.
-        self._endpoint_generation: int = entry.data.get(CONF_ENDPOINT_GENERATION, 0)
+        self._url = entry.data.get("url", "")
+        self._endpoint_id = endpoint_id(self._url)
+        self._legacy_generation: object = entry.data.get(CONF_ENDPOINT_GENERATION, 0)
+        self._snapshot_generation = stored_generation(entry.data)
         self._scoped = entry.data.get(CONF_ENDPOINT_STORAGE) is True
-        self._legacy_snapshot_pending = False
         self._reauth_deferred = False
         self.auth = ServerAuth(self._start_reauth)
         self._unsaved_state = hass.data.setdefault(_UNSAVED_STATE, {})
@@ -107,7 +110,7 @@ class Runtime:
         self.failures: dict[str, int] = {}
         self.clock = hass.loop.time
         self._sleep = asyncio.sleep
-        self._last_saved: SavedState | None = {"version": 1, "turns": [], "cursors": {}}
+        self._last_saved: SavedState | None = self._saved_state()
         self._last_write = 0.0
         self._save_lock = turn_store_lock(hass, entry.entry_id)
         self._health_due = 0.0
@@ -179,9 +182,10 @@ class Runtime:
             "version": 1,
             "turns": self.ledger.snapshot(),
             "cursors": dict(self.cursors),
+            "endpoint_generation": self._snapshot_generation,
         }
-        if self._endpoint_generation:
-            data["endpoint_generation"] = self._endpoint_generation
+        if self._endpoint_id is not None:
+            data["endpoint_id"] = self._endpoint_id
         if self.fallback_metadata:
             data["fallback_metadata"] = copy.deepcopy(self.fallback_metadata)
         return data
@@ -190,15 +194,18 @@ class Runtime:
         self, *, cursor: tuple[str, int] | None = None, debounce: bool = False
     ) -> None:
         async with self._save_lock:
-            if self._endpoint_generation != self.entry.data.get(
-                CONF_ENDPOINT_GENERATION, 0
+            url = self.entry.data.get("url", "")
+            if (
+                self._endpoint_id is None
+                or (url != self._url and endpoint_id(url) != self._endpoint_id)
+                or self._legacy_generation
+                != self.entry.data.get(CONF_ENDPOINT_GENERATION, 0)
             ):
                 return
             data = self._saved_state()
             if cursor is not None:
                 data["cursors"][cursor[0]] = cursor[1]
             if data == self._last_saved:
-                await self._reset_imported_legacy_state()
                 return
             if (
                 debounce
@@ -219,30 +226,19 @@ class Runtime:
             self._last_saved = data
             self._last_write = self.clock()
             self._store_retry_due = 0.0
-            await self._reset_imported_legacy_state()
-
-    async def _reset_imported_legacy_state(self) -> None:
-        if self._legacy_snapshot_pending and self.hass.state is not CoreState.stopping:
-            await reset_legacy_turn_store(
-                self.hass, self.entry.entry_id, self._endpoint_generation
-            )
-            self._legacy_snapshot_pending = False
 
     async def start(self) -> None:
         unsaved = self._unsaved_state.get(self.entry.entry_id)
         saved = (
             unsaved
             if unsaved is not None
-            and unsaved.get("endpoint_generation", 0) == self._endpoint_generation
+            and self._endpoint_id is not None
+            and unsaved.get("endpoint_id") == self._endpoint_id
             else await self.store.async_load()
         )
         legacy = None
         if self._scoped:
             legacy = await turn_store(self.hass, self.entry.entry_id).async_load()
-            # The rollback writer replaces the reset record and omits its marker.
-            self._legacy_snapshot_pending = isinstance(legacy, list) or (
-                isinstance(legacy, dict) and "endpoint_generation" not in legacy
-            )
         await self._restore_saved(saved, legacy)
         self.hints.start()
         for satellite in self.entry.data["satellites"].values():
@@ -284,7 +280,7 @@ class Runtime:
         )
 
     def _read_saved(
-        self, saved: object, generation_expected: int
+        self, saved: object, *, metadata_only: bool = False
     ) -> tuple[list[dict[str, str]], bool]:
         if saved is None:
             return [], False
@@ -293,6 +289,8 @@ class Runtime:
         cursors: object = {}
         metadata: object = {}
         generation: object = 0
+        bound = False
+        saved_endpoint: object = None
         if isinstance(saved, list):
             rows = saved
         elif (
@@ -303,11 +301,20 @@ class Runtime:
             rows, cursors = saved.get("turns"), saved.get("cursors")
             metadata = saved.get("fallback_metadata", {})
             generation = saved.get("endpoint_generation", 0)
+            bound = "endpoint_id" in saved
+            saved_endpoint = saved.get("endpoint_id")
         else:
             invalid = True
-        if type(generation) is not int or generation < 0:
-            invalid = True
-        if invalid or generation != generation_expected:
+        if bound:
+            invalid |= not isinstance(saved_endpoint, str)
+            same_endpoint = saved_endpoint == self._endpoint_id
+        else:
+            invalid |= type(generation) is not int or generation < 0
+            same_endpoint = (
+                type(self._legacy_generation) is int
+                and generation == self._legacy_generation
+            )
+        if metadata_only or invalid or self._endpoint_id is None or not same_endpoint:
             rows, cursors = [], {}
         if not isinstance(rows, list):
             rows = []
@@ -389,11 +396,10 @@ class Runtime:
     async def _restore_saved(self, saved: object, legacy: object = None) -> None:
         if saved is None and legacy is None:
             return
-        legacy_rows, legacy_invalid = self._read_saved(
-            legacy, 0 if self._legacy_snapshot_pending else self._endpoint_generation
-        )
-        rows, invalid = self._read_saved(saved, self._endpoint_generation)
-        distinct_rows = {row["turn_id"]: row for row in (*rows, *legacy_rows)}
+        # The unscoped store can supply local fallback metadata, not server state.
+        _, legacy_invalid = self._read_saved(legacy, metadata_only=True)
+        rows, invalid = self._read_saved(saved)
+        distinct_rows = {row["turn_id"]: row for row in rows}
         await self.ledger.restore(list(distinct_rows.values()))
         self._last_saved = None
         invalid |= legacy_invalid

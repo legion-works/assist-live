@@ -5163,3 +5163,14 @@ The two test files gave 82 satisfactory results. The tests make sure that ordina
 ## Voice reply playback
 
 The ledger keeps playback events from before the reply but does not use them to close a voice turn. The tests checked that the reply keeps the voice turn ID and that an end without a start does not close it. A playback end alone can close an announcement. The selected tests gave 267 satisfactory results.
+
+## Endpoint state and late reply boundaries
+
+A refused URL change keeps the active turn store. A different endpoint does not use the previous endpoint's saved state.
+The ledger can close a voice turn if it receives the reply boundary after the two playback markers.
+The selected tests gave 222 satisfactory results on each of HA 2026.10.4 and 2026.11.3. The tests found all three faults in isolated copies of the code.
+
+## Rollback of integration files
+
+Tests use the earlier integration to read the new configuration and turn stores. After a server change, the earlier integration reads only the new server's state. With no server change, it keeps the cursor and the open turn ID.
+A test also loads the previous configuration from disk after the turn store saves. The next server change uses a higher generation than the turn store.
