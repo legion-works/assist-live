@@ -172,6 +172,59 @@ def test_reviewer_adversarial_number_cases(text, expected):
     assert words(text) == expected
 
 
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("one hundred and first", ["one", "hundred", "and", "first"]),
+        ("one hundred first", ["one", "hundred", "first"]),
+        ("two thousand and second", ["two", "thousand", "and", "second"]),
+        ("two thousand second", ["two", "thousand", "second"]),
+        (
+            "two thousand one hundred and first",
+            ["two", "thousand", "one", "hundred", "and", "first"],
+        ),
+        ("one and first", ["1", "and", "first"]),
+    ],
+)
+def test_spaced_ordinals_preserve_number_words(text, expected):
+    assert words(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("two thirty", ["2", "30"]),
+        ("twenty to two", ["20", "to", "2"]),
+        ("one hundred and five minutes", ["105", "minutes"]),
+        ("one thousand and eighteen seconds", ["1018", "seconds"]),
+        (
+            "March twenty-first, two thousand and six",
+            ["march", "twenty", "first", "2006"],
+        ),
+        ("the twenty second of October", ["the", "twenty", "second", "of", "october"]),
+        ("one hundred red and first prize", ["100", "red", "and", "first", "prize"]),
+        (
+            "Set it to one hundred. And first, turn off the fan.",
+            "set it to 100 and first turn off the fan".split(),
+        ),
+        (
+            "Count to two thousand, and second, turn off the fan.",
+            "count to 2000 and second turn off the fan".split(),
+        ),
+        ("one hundred and: first", ["100", "and", "first"]),
+        ("two thousand—and second", ["2000", "and", "second"]),
+    ],
+)
+def test_existing_cardinal_and_ordinal_tokenization(text, expected):
+    assert words(text) == expected
+
+
+def test_cardinal_before_sentence_boundary_has_zero_word_errors():
+    spoken = "Set it to one hundred. And first, turn off the fan."
+    digits = "Set it to 100. And first, turn off the fan."
+    assert word_errors(digits, spoken) == (0, 10)
+
+
 def spell_number(number):
     small = (
         "zero one two three four five six seven eight nine ten eleven twelve "

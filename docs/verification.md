@@ -5155,3 +5155,7 @@ The diagnostics download gives a hint count, not a hint digest. Tests used an ar
 A stale TTS voice test checked that the repair ID uses a satellite number and the voice, not the satellite key. Its repair text uses only the satellite number. Setup removes the legacy TTS voice IDs and keeps the new IDs.
 
 The selected test files gave 1021 satisfactory results and the same TTS skip. The tests found 17 faults in isolated copies of the code.
+
+## Ordinal and virtual matrix checks
+
+The two test files gave 82 satisfactory results. The tests make sure that ordinal words stay as words. They also make sure that an unavailable announcement does not hide a timer failure. The tests use no live devices.

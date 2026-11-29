@@ -519,7 +519,8 @@ The server opens one realtime transcription session for each turn and turns off 
 The server turn detector stays the only source of the end of the turn. At the end decision, the server sends the commit.
 
 The last transcript is the `completed` event of the committed item. A `failed` or `error` event starts the HA fallback.
-The adapter uses the limits of the Deepgram adapter.
+For each turn, the OpenAI adapter accepts a maximum of 128 WebSocket messages.
+The Deepgram adapter has the same limit but counts only `Results` messages with `is_final: true`.
 The provider gives no word times, so the rule that replaces the last transcript does not apply.
 
 By default, OpenAI keeps abuse-monitoring logs for a maximum of 30 days, and these logs can hold content.
@@ -564,7 +565,7 @@ The Silero VAD repository owner states that the v6.2.3 model file has the MIT li
 
 Device events contain protocol version, device ID, random 64-bit boot ID, sequence number, monotonic milliseconds, `stage`, and event data.
 An HMAC-SHA256 tag includes each field in canonical byte order, also the `stage`.
-The device token is the key and comes from ESPHome secrets.
+The device HMAC key comes from the `assist_live_hmac_key` entry in ESPHome secrets.
 The server rejects invalid tags and duplicate boot-ID/sequence pairs.
 A new boot ID starts a new sequence and clock window.
 

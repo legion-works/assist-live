@@ -75,6 +75,8 @@ uv run python tools/native_matrix.py --matrix docs/testing/native-functions.md -
 ```
 
 Virtual output has `scope: virtual` and cannot satisfy the device matrix.
+The output marks `announce` as `unavailable`. This row does not cause a `--check` failure.
+An unsatisfactory timer result causes a `--check` failure.
 Device playback, LED feedback, and physical mute stay unobserved without hardware.
 
 ## P0 report

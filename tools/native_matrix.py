@@ -318,8 +318,17 @@ def main(argv: list[str] | None = None) -> int:
             if args.token_file is None or args.labels is None:
                 raise ValueError("virtual checks require --token-file and --labels")
             rows = asyncio.run(run_virtual(args.token_file, args.labels))
-            failures = [row["function"] for row in rows if not row["passed"]]
             print("NOTE virtual observations do not satisfy the device matrix")
+            failures = []
+            for row in rows:
+                if (
+                    row["function"] == "announce"
+                    and row.get("scope") == "virtual"
+                    and row.get("status") == "unavailable"
+                ):
+                    print("UNAVAILABLE announce")
+                elif not row["passed"]:
+                    failures.append(row["function"])
         else:
             rows = run_native_matrix()
             failures = validate_native_matrix(rows)

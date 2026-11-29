@@ -52,7 +52,9 @@ def _under_thousand(tokens: list[str], start: int) -> tuple[int, int]:
 
 
 def words(text: str) -> list[str]:
-    tokens = re.findall(r"[^\W_]+", text.lower())
+    text = text.lower()
+    matches = list(re.finditer(r"[^\W_]+", text))
+    tokens = [match[0] for match in matches]
     result = []
     start = 0
     while start < len(tokens):
@@ -72,13 +74,23 @@ def words(text: str) -> list[str]:
             if final > tail and value + remainder <= 999999:
                 value += remainder
                 end = final
+        ordinal = end
+        if (
+            end > start
+            and end + 1 < len(tokens)
+            and tokens[end - 1] in ("hundred", "thousand")
+            and tokens[end] == "and"
+            and text[matches[end - 1].end() : matches[end].start()].isspace()
+            and text[matches[end].end() : matches[end + 1].start()].isspace()
+        ):
+            ordinal += 1
         if end == start:
             result.append(tokens[start])
             start += 1
-        elif end < len(tokens) and tokens[end] in ORDINALS:
+        elif ordinal < len(tokens) and tokens[ordinal] in ORDINALS:
             # Ordinal words must not become cardinal numbers.
-            result.extend(tokens[start : end + 1])
-            start = end + 1
+            result.extend(tokens[start : ordinal + 1])
+            start = ordinal + 1
         else:
             result.append(str(value))
             start = end

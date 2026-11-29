@@ -125,6 +125,65 @@ def test_external_observations_and_cli_never_invent_values(
     assert all(row["observation"] is None for row in json.loads(output.read_text()))
 
 
+@pytest.mark.parametrize(
+    "timer_result,announcement_overrides,failure",
+    [
+        ({"passed": True}, {}, None),
+        ({"passed": False}, {}, "timers"),
+        ({"passed": False, "status": "unavailable"}, {}, "timers"),
+        ({"passed": True}, {"scope": "device"}, "announce"),
+        ({"passed": True}, {"status": "failed"}, "announce"),
+        ({"passed": True}, {"function": "announcement"}, "announcement"),
+    ],
+)
+def test_virtual_check_exempts_only_the_documented_unavailable_announcement(
+    tmp_path, monkeypatch, capsys, timer_result, announcement_overrides, failure
+):
+    import json
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    from tools import native_matrix
+
+    rows = [
+        {"function": "timers", "scope": "virtual", **timer_result},
+        {
+            "function": "announce",
+            "scope": "virtual",
+            "passed": False,
+            "status": "unavailable",
+            **announcement_overrides,
+        },
+    ]
+    monkeypatch.setattr(native_matrix, "run_virtual", AsyncMock(return_value=rows))
+    document = Path(__file__).resolve().parents[1] / "docs/testing/native-functions.md"
+    output = tmp_path / "virtual.json"
+
+    result = native_matrix.main(
+        [
+            "--matrix",
+            str(document),
+            "--output",
+            str(output),
+            "--check",
+            "--virtual",
+            "--token-file",
+            str(tmp_path / "credential.json"),
+            "--labels",
+            str(tmp_path / "labels.jsonl"),
+        ]
+    )
+
+    assert result == int(failure is not None)
+    lines = capsys.readouterr().out.splitlines()
+    assert ("UNAVAILABLE announce" in lines) == (not announcement_overrides)
+    assert [line for line in lines if line.startswith("FAIL ")] == (
+        [f"FAIL {failure}"] if failure is not None else []
+    )
+    assert ("PASS virtual subset" in lines) == (failure is None)
+    assert json.loads(output.read_text()) == rows
+
+
 async def test_virtual_subset_refuses_another_target_before_reading_a_token(
     tmp_path, monkeypatch
 ):
