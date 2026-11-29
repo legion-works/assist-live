@@ -190,6 +190,8 @@ If HA rejects a URL change, the saved state does not change.
 The store also keeps a generation number for earlier versions of the integration that check this number.
 When the endpoint changes, the new generation is higher than the numbers in the configuration and the turn store.
 The saved state for the previous endpoint keeps its generation. Versions that check the generation do not use that state for the new endpoint.
+Do not change the server URL while an earlier integration version is installed after a rollback.
+If HA stopped during a URL change, that version can use the saved state of a different endpoint. Upgrade first, then change the URL.
 
 Cursor-only writes occur at most one time in 5 s. Turn changes save immediately before audio forwarding.
 When HA removes the entry from service, it saves pending cursor changes.
@@ -205,6 +207,7 @@ The start timestamp must be after the reply boundary. The end timestamp must be 
 The order of receipt does not change these timestamp checks.
 
 A `tts_only` turn, such as an announcement, can close on `playback_end` alone.
+The device reports one playback state for media and announcements. An announcement during music sends no playback events, so its turn ends at the 120 s limit.
 A new turn can supersede an open turn for the same satellite. An open turn also has a 120 s limit.
 
 The public HA `idle` state does not close it.
