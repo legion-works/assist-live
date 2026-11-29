@@ -131,6 +131,9 @@ The integration gives a warning if HA gets the stream more than 2 s after the re
 The same limit applies to the first text from HA.
 The limit also applies if the stream cannot start, for example when a new turn replaces the current turn.
 Only one warning occurs for each turn.
+The warning measures the start of the stream, not the time when the reply is heard.
+With an early start, HA gets the stream with silence before synthesis ends, so slow first server audio alone gives no warning.
+For that delay, use the `first_server_audio` debug line.
 The warning gives the turn ID, the satellite position, and the time from the start of the request in `elapsed_ms`.
 
 Compare `store_save_ms`, `health_ms`, and `connect_ms` to see how long each step took.
