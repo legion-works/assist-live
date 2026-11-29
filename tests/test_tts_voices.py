@@ -236,10 +236,7 @@ async def test_unknown_voice_falls_back_and_repair_clears(
     ]
     assert len(matching) == 1
     issue = matching[0]
-    assert issue.translation_placeholders == {
-        "voice": "server-retired",
-        "entity": "tts.assist_live_test",
-    }
+    assert issue.translation_placeholders == {"satellite": "satellite 1"}
     assert "First sentence" not in str(issue)
     forward.async_get_supported_voices("en")
     assert issue in issues.issues.values()
@@ -271,7 +268,7 @@ async def test_voice_repair_sweep_runs_once_per_voice_list(hass, client):
     now = [100.0]
     runtime.clock = lambda: now[0]
     client.health_capabilities.return_value = health(("server-us", "US", "en-US"))
-    issue_id = f"{forward.unique_id}_unknown_tts_voice_server-retired"
+    issue_id = "test-entry_unknown_tts_voice_1_server-retired"
     ir.async_create_issue(
         hass,
         "assist_live",
@@ -279,10 +276,7 @@ async def test_voice_repair_sweep_runs_once_per_voice_list(hass, client):
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key="unknown_tts_voice",
-        translation_placeholders={
-            "voice": "server-retired",
-            "entity": forward.entity_id,
-        },
+        translation_placeholders={"satellite": "satellite 1"},
     )
     with (
         patch(

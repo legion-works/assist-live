@@ -142,7 +142,13 @@ def test_entities_have_device_context_names(client, ledger):
             "satellite-a", "device-a", client, ledger, "stt.standard", "entry"
         ),
         "text_to_speech": AssistLiveTTS(
-            "satellite-a", "device-a", client, ledger, "tts.standard", "entry"
+            "satellite-a",
+            "device-a",
+            client,
+            ledger,
+            "tts.standard",
+            "entry",
+            position=1,
         ),
     }
     for key, entity in entities.items():

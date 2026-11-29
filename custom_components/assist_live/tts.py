@@ -2,6 +2,7 @@ import asyncio
 import logging
 import struct
 from collections.abc import AsyncGenerator
+from urllib.parse import quote
 
 from assist_live_client import AssistLiveClient
 from assist_live_client.models import (
@@ -29,7 +30,7 @@ from .const import (
 )
 from .entity import AssistLiveEntity
 from .ledger import FallbackReason, TurnLedger, stream_failure_reason
-from .repairs import fallback_issue
+from .repairs import fallback_issue, satellite_label, satellite_positions
 from .settings import FallbackMetadata, effective_settings
 from .tts_fallback import compatible_pcm
 
@@ -75,6 +76,7 @@ async def async_setup_entry(
         "tts", {"entity_id": settings["fallback_tts"], "languages": []}
     )
     entities = []
+    positions = satellite_positions(entry.data["satellites"].values())
     for device, satellite in entry.data["satellites"].items():
         entity = AssistLiveTTS(
             satellite,
@@ -84,6 +86,7 @@ async def async_setup_entry(
             settings["fallback_tts"],
             entry.entry_id,
             cached,
+            position=positions[satellite],
         )
         entity.notify_tts_failure = entry.data.get(CONF_NOTIFY_TTS_FAILURE, False)
         entity.fallback_voice = settings.get(CONF_FALLBACK_TTS_VOICE) or None
@@ -106,12 +109,15 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
         fallback_entity_id: str,
         entry_id: str,
         fallback_metadata: FallbackMetadata | None = None,
+        *,
+        position: int,
     ) -> None:
         self.satellite = satellite
         self.client = client
         self.ledger = ledger
         self.fallback_entity_id = fallback_entity_id
         self.entry_id = entry_id
+        self._position = position
         self.fallback_voice: str | None = None
         self._refused_voices: dict[str, HealthCapabilities | None] = {}
         self._swept_voices: (
@@ -183,7 +189,8 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
 
     @callback
     def _voice_issue(self, voice: str, active: bool) -> None:
-        issue_id = f"{self.unique_id}_unknown_tts_voice_{voice}"
+        voice_id = quote(voice, safe="").replace("_", "%5F")
+        issue_id = f"{self.entry_id}_unknown_tts_voice_{self._position}_{voice_id}"
         if active:
             self._refused_voices[voice] = self.ledger.last_health
             ir.async_create_issue(
@@ -193,7 +200,7 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key="unknown_tts_voice",
-                translation_placeholders={"voice": voice, "entity": self.entity_id},
+                translation_placeholders={"satellite": satellite_label(self._position)},
             )
         else:
             self._refused_voices.pop(voice, None)

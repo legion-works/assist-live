@@ -77,6 +77,7 @@
       "invalid_auth": "The server rejected the access token.",
       "token_in_use": "A different entry uses this token for the same server.",
       "server_changed": "The server URL or token changed during the check. Try again.",
+      "turn_store_write_failed": "Home Assistant could not clear the saved turn state. Try again.",
       "invalid_url": "Use an HTTP or HTTPS server URL without user information, a query, or a fragment.",
       "invalid_satellite": "Select a provisioned key and a satellite with an HA Assist pipeline control (pipeline or pipeline_n). Select that control, not a VAD or wake word control.",
       "binding_used": "This device or key is already in use."
@@ -155,7 +156,7 @@
   "issues": {
     "unknown_tts_voice": {
       "title": "The server refused a TTS voice",
-      "description": "The server refused voice {voice} for {entity}. Select an available server voice in the pipeline or TTS request. The fallback uses its own voice. This issue clears after a satisfactory request with that voice or when a subsequent server voice list includes it."
+      "description": "The server refused a voice for {satellite}. Select an available server voice in the pipeline or TTS request. The fallback uses its own voice. This issue clears after a satisfactory request with that voice or when a subsequent server voice list includes it."
     },
     "speaker_destination": {
       "title": "The server reported a cloud speaker destination",

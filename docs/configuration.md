@@ -89,9 +89,10 @@ The integration sends names only when health reports `stt_hints=true`. Older ser
 
 Each send has a 2 s limit. A failure does not stop a turn. The next change or health check can retry it.
 
-Diagnostics give each satellite's `count`, `digest`, `not_sent`, `last_result`, and `last_send` in `stt_hints`.
-The result is `sent`, `skipped_no_support`, or `failed`. The time is the last satisfactory send in UTC, or `null` before one succeeds.
-The `stt_hints_failures` counter starts at integration setup. Logs give only the error class, not the names or server error text.
+Diagnostics give each satellite's hint `count` in `stt_hints`.
+
+Diagnostics do not include the names or their digest. The `stt_hints_failures` counter starts at integration setup.
+Logs give only the error class, not the names, digest, or server error text.
 See [privacy](privacy.md#stt-name-hints) for the destination and storage rules.
 
 ## Conversation agents

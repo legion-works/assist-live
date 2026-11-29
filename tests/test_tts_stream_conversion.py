@@ -54,6 +54,7 @@ async def test_ha_tts_stream_conversion_keeps_streaming_wav_pcm(
         ledger,
         "tts.contract_tts",
         "conversion-entry",
+        position=1,
     )
     # The tts component adds the entity without the assist_live platform, so
     # the entity name translation is not available. HA refuses an engine

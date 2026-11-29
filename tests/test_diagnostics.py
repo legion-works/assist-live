@@ -2,6 +2,7 @@ import base64
 import hashlib
 import ipaddress
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.diagnostics import (
+    _get_diagnostics_for_config_entry,
     get_diagnostics_for_config_entry,
 )
 from test_pipeline_contract import pipeline_hass  # noqa: F401
@@ -124,35 +126,283 @@ async def test_diagnostics_after_setup_error_give_entry_state_only(
     )
 
 
-async def test_diagnostics_do_not_expose_redacted_satellite_identities(hass, client):
-    from custom_components.assist_live import Runtime
-    from custom_components.assist_live.diagnostics import (
-        async_get_config_entry_diagnostics,
-    )
+@HTTP_REQUEST_KEY_WARNING
+@pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.parametrize("key", ["guest_bedroom", "0-test-name"])
+async def test_diagnostics_and_retry_hide_satellite_keys(
+    pipeline_hass,  # noqa: F811
+    hass_client,
+    client,
+    caplog,
+    key,
+):
+    from homeassistant.helpers import issue_registry as ir
 
-    satellites = {"test-device-one": "0-test-name", "test-device-two": "1-test-name"}
-    entry = MockConfigEntry(domain="assist_live", data={"satellites": satellites})
-    runtime = entry.runtime_data = Runtime(hass, entry, client)
-    turns = {
-        satellite: runtime.ledger.open_voice(satellite).turn_id
-        for satellite in satellites.values()
-    }
-    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-    dump = json.dumps(diagnostics)
-    identities = [
-        identity
-        for device_id, name in satellites.items()
-        for identity in (name, device_id, f"{turns[name]}:{name}")
+    hass = pipeline_hass
+    entry = MockConfigEntry(
+        domain="assist_live",
+        data={**UNLOADED_ENTRY_DATA, "satellites": {"absent-device": key}},
+    )
+    entry.add_to_hass(hass)
+    registry = ir.async_get(hass)
+    inactive_id = "retired-entry_retired-test-key_events"
+    for issue_id, old_key in (
+        (f"{entry.entry_id}_{key}_events", key),
+        (inactive_id, "retired-test-key"),
+        (f"{key}_tts_unknown_tts_voice_retired", key),
+    ):
+        ir.async_create_issue(
+            hass,
+            "assist_live",
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=(
+                "event_stream_unavailable"
+                if issue_id.endswith("_events")
+                else "unknown_tts_voice"
+            ),
+            translation_placeholders={"satellite": old_key},
+        )
+    inactive_key = ("assist_live", inactive_id)
+    registry.issues[inactive_key] = replace(
+        registry.issues[inactive_key],
+        active=False,
+        translation_key=None,
+        translation_placeholders=None,
+    )
+    client.events = hanging_events
+    with patch("custom_components.assist_live.AssistLiveClient", return_value=client):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        runtime = entry.runtime_data
+        turn = runtime.ledger.open_voice(key)
+        with caplog.at_level("DEBUG", logger="custom_components.assist_live"):
+            for _ in range(3):
+                runtime._note_failure(key)
+        download = await _get_diagnostics_for_config_entry(hass, hass_client, entry)
+        issues = [
+            (issue_id, issue.translation_placeholders)
+            for (domain, issue_id), issue in registry.issues.items()
+            if domain == "assist_live"
+            and (issue_id.endswith("_events") or "_events_" in issue_id)
+        ]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    log = "\n".join(
+        record.message
+        for record in caplog.records
+        if record.name.startswith("custom_components.assist_live")
+    )
+    for source, output in (
+        ("download", json.dumps(download)),
+        ("issues", json.dumps(issues)),
+        ("log", log),
+    ):
+        for identity in (key, f"{turn.turn_id}:{key}", "retired-test-key"):
+            raw = identity.encode()
+            assert identity not in output, source
+            assert hashlib.sha256(raw).hexdigest() not in output, source
+            assert raw.hex() not in output, source
+            assert base64.b64encode(raw).decode() not in output, source
+    assert "Event retry for satellite 1" in log
+    assert issues == [(f"{entry.entry_id}_events_1", {"satellite": "satellite 1"})]
+    assert {row["issue_id"] for row in download["issues"]} >= {issues[0][0]}
+    diagnostics = download["data"]
+    assert set(diagnostics["stt_hints"]) == {"satellite 1"}
+    assert [(row["turn_id"], row["satellite"]) for row in diagnostics["turns"]] == [
+        (turn.turn_id, "satellite 1")
     ]
-    for identity in identities:
-        raw = identity.encode()
-        assert hashlib.sha256(raw).hexdigest() not in dump
-        assert raw.hex() not in dump
-        assert base64.b64encode(raw).decode() not in dump
-    assert all(identity not in dump for identity in identities)
-    assert {turn["turn_id"] for turn in diagnostics["turns"]} == set(turns.values())
-    assert all(turn["satellite"] == "[redacted]" for turn in diagnostics["turns"])
-    assert len(diagnostics["stt_hints"]) == len(satellites)
+
+
+@HTTP_REQUEST_KEY_WARNING
+@pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.parametrize("exposed", [False, True])
+async def test_download_hides_hint_digest_for_satellite_named_area(
+    pipeline_hass,  # noqa: F811
+    hass_client,
+    client,
+    caplog,
+    exposed,
+):
+    from homeassistant.components.homeassistant import exposed_entities
+    from homeassistant.helpers import area_registry as ar
+
+    hass = pipeline_hass
+    key = "synthetic_bedroom"
+    extra_hint = "synthetic lamp"
+    area = ar.async_get(hass).async_create(key)
+    if exposed:
+        hass.states.async_set("light.hint_fixture", "on", {"friendly_name": extra_hint})
+        exposed_entities.async_expose_entity(
+            hass, "conversation", "light.hint_fixture", True
+        )
+    entry = MockConfigEntry(
+        domain="assist_live",
+        data={**UNLOADED_ENTRY_DATA, "satellites": {"absent-device": key}},
+    )
+    entry.add_to_hass(hass)
+    client.events = hanging_events
+    names = [key, extra_hint] if exposed else [key]
+    digest = hashlib.sha256(
+        json.dumps(names, separators=(",", ":")).encode()
+    ).hexdigest()
+    with (
+        patch("custom_components.assist_live.AssistLiveClient", return_value=client),
+        caplog.at_level("DEBUG", logger="custom_components.assist_live"),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        try:
+            hints = entry.runtime_data.hints
+            assert hints.status[key]["digest"] == digest
+            first = await _get_diagnostics_for_config_entry(hass, hass_client, entry)
+            ar.async_get(hass).async_update(area.id, name="synthetic_replacement")
+            hints._collect()
+            changed = await _get_diagnostics_for_config_entry(hass, hass_client, entry)
+            hints._collect()
+            unchanged = await _get_diagnostics_for_config_entry(
+                hass, hass_client, entry
+            )
+            changed_digest = hints.status[key]["digest"]
+            assert changed_digest != digest
+        finally:
+            assert await hass.config_entries.async_unload(entry.entry_id)
+
+    logs = "\n".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("custom_components.assist_live")
+    )
+    for download in (first, changed, unchanged):
+        serialized = json.dumps(download) + logs
+        for value in (key, extra_hint, digest, changed_digest):
+            assert value not in serialized, "hint_content_or_digest_exposed"
+    for download in (first, changed, unchanged):
+        assert download["data"]["stt_hints"] == {"satellite 1": {"count": len(names)}}
+
+
+@HTTP_REQUEST_KEY_WARNING
+@pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.parametrize(
+    ("voice", "issue_voice"),
+    [
+        ("server-retired", "server-retired"),
+        (
+            "old_tts_unknown_tts_voice_events",
+            "old%5Ftts%5Funknown%5Ftts%5Fvoice%5Fevents",
+        ),
+    ],
+)
+async def test_stale_tts_voice_download_uses_satellite_position(
+    pipeline_hass,  # noqa: F811
+    hass_client,
+    client,
+    voice,
+    issue_voice,
+):
+    from assist_live_client.protocol import ProtocolError
+    from homeassistant.components.tts import TTSAudioRequest
+    from homeassistant.helpers import issue_registry as ir
+    from test_tts_forward import Fallback, text
+    from test_tts_voices import health
+
+    hass = pipeline_hass
+    key = "synthetic_bedroom"
+    entry = MockConfigEntry(
+        domain="assist_live",
+        data={
+            **UNLOADED_ENTRY_DATA,
+            "satellites": {"first-device": "first-satellite", "second-device": key},
+        },
+    )
+    entry.add_to_hass(hass)
+    client.events = hanging_events
+    client.health_capabilities.return_value = health((voice, "Old", "en-US"))
+
+    async def refuse(*args, **kwargs):
+        raise ProtocolError("unknown_tts_voice")
+        yield
+
+    client.tts_stream = refuse
+    with patch("custom_components.assist_live.AssistLiveClient", return_value=client):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        try:
+            forward = entry.runtime_data.tts["second-device"]
+            assert forward.unique_id == f"{key}_tts"
+            with patch.object(forward, "resolve_fallback", return_value=Fallback()):
+                response = await forward.async_stream_tts_audio(
+                    TTSAudioRequest("en", {"voice": voice}, text())
+                )
+                assert [chunk async for chunk in response.data_gen] == [b"fallback"]
+            download = await _get_diagnostics_for_config_entry(hass, hass_client, entry)
+            assert key not in json.dumps(download), "voice_issue_leaks_key_in_download"
+            issue_id = f"{entry.entry_id}_unknown_tts_voice_2_{issue_voice}"
+            assert issue_id in {row["issue_id"] for row in download["issues"]}
+            issue = ir.async_get(hass).async_get_issue("assist_live", issue_id)
+            assert issue.translation_placeholders == {"satellite": "satellite 2"}
+        finally:
+            assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@HTTP_REQUEST_KEY_WARNING
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_yaml_setup_cleans_persisted_legacy_issues_with_all_entries_disabled(
+    pipeline_hass,  # noqa: F811
+    hass_client,
+    hass_storage,
+):
+    from homeassistant.config_entries import ConfigEntryDisabler
+    from homeassistant.helpers import issue_registry as ir
+    from homeassistant.setup import async_setup_component
+
+    hass = pipeline_hass
+    entry = MockConfigEntry(
+        domain="assist_live",
+        data=UNLOADED_ENTRY_DATA,
+        options=UNLOADED_ENTRY_OPTIONS,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    legacy_issues = (
+        f"{entry.entry_id}_satellite-a_events",
+        "satellite-a_tts_unknown_tts_voice_server-retired",
+        "key_tts_unknown_tts_voice_voice_events",
+    )
+    retained_issues = (
+        f"{entry.entry_id}_unknown_tts_voice_1_old%5Ftts%5Funknown%5Ftts%5Fvoice%5Fevents",
+        f"{entry.entry_id}_events_1",
+        "not_legacy_unknown_tts_voice_voice",
+        "not_legacy_tts_unknown_tts_voice_",
+        "_tts_unknown_tts_voice_voice",
+    )
+    hass_storage[ir.STORAGE_KEY] = {
+        "version": ir.STORAGE_VERSION_MAJOR,
+        "minor_version": ir.STORAGE_VERSION_MINOR,
+        "key": ir.STORAGE_KEY,
+        "data": {
+            "issues": [
+                {
+                    "created": "2026-01-01T00:00:00+00:00",
+                    "dismissed_version": None,
+                    "domain": "assist_live",
+                    "is_persistent": False,
+                    "issue_id": issue_id,
+                }
+                for issue_id in (*legacy_issues, *retained_issues)
+            ]
+        },
+    }
+    await ir.async_load(hass)
+    registry = ir.async_get(hass)
+    assert all(registry.async_get_issue("assist_live", name) for name in legacy_issues)
+    assert "assist_live" not in hass.config.components
+
+    assert await async_setup_component(hass, "assist_live", {"assist_live": {}})
+    assert not hasattr(entry, "runtime_data")
+    remaining = set(registry.issues)
+    download = await _get_diagnostics_for_config_entry(hass, hass_client, entry)
+    assert {row["issue_id"] for row in download["issues"]} == set(retained_issues)
+    assert not any(("assist_live", name) in remaining for name in legacy_issues)
+    assert_entry_state_only(download["data"])
 
 
 @pytest.mark.parametrize("selection", ["explicit", "manual", "preferred"])
@@ -200,7 +450,9 @@ async def test_diagnostics_report_the_selected_agent(
         side_effect=iot_class,
     ):
         result = await async_get_config_entry_diagnostics(hass, entry)
-    assert result["agents"] == [{"iot_class": "cloud_push", "destination": "cloud"}]
+    assert result["agents"] == [
+        {"satellite": "satellite 1", "iot_class": "cloud_push", "destination": "cloud"}
+    ]
     assert "conversation.synthetic_cloud" not in json.dumps(result)
 
 
@@ -231,6 +483,7 @@ async def test_diagnostics_do_not_change_fallback_metadata_or_repair(
         fallback,
         entry.entry_id,
         metadata,
+        position=1,
     )
     forwarder.hass = hass
     runtime.tts["device-a"] = forwarder
@@ -268,7 +521,13 @@ async def test_diagnostics_sanitize_decisions_and_exclude_unavailable_engines(
     )
     runtime = entry.runtime_data = Runtime(hass, entry, client)
     runtime.tts["device-a"] = AssistLiveTTS(
-        "satellite-a", "device-a", client, runtime.ledger, tts_id, entry.entry_id
+        "satellite-a",
+        "device-a",
+        client,
+        runtime.ledger,
+        tts_id,
+        entry.entry_id,
+        position=1,
     )
     fallback_engine(hass, tts_id)._attr_available = False
     with patch(
@@ -455,7 +714,7 @@ async def test_diagnostics_exclude_all_content_and_private_configuration(hass, c
         "ha_entity",
         "ha_entity",
     ]
-    assert result["turns"][0]["satellite"] == "satellite-a"
+    assert result["turns"][0]["satellite"] == "satellite 1"
 
 
 async def test_diagnostics_show_actual_turn_services_and_agent_boundary(hass, client):
@@ -536,7 +795,9 @@ async def test_diagnostics_show_actual_turn_services_and_agent_boundary(hass, cl
         ),
     ):
         result = await async_get_config_entry_diagnostics(hass, entry)
-    assert result["agents"] == [{"iot_class": "cloud_push", "destination": "cloud"}]
+    assert result["agents"] == [
+        {"satellite": "satellite 1", "iot_class": "cloud_push", "destination": "cloud"}
+    ]
     assert result["agent_boundary"] == "outside_local_only"
     assert result["local_decisions"][0]["recorded_at"] == "2026-01-01T00:00:00+00:00"
     assert result["turns"][0]["destinations"] == [
@@ -665,18 +926,21 @@ async def test_diagnostic_turn_ids_match_latency_sensor_correlation_ids(hass, cl
     )
     from custom_components.assist_live.sensor import TurnLatencySensor
 
-    entry = MockConfigEntry(domain="assist_live", data={"satellites": {}})
+    entry = MockConfigEntry(
+        domain="assist_live",
+        data={"satellites": {"device-a": "satellite-a", "device-b": "satellite-b"}},
+    )
     runtime = Runtime(hass, entry, client)
-    first = runtime.ledger.open_voice("satellite-a")
     second = runtime.ledger.open_voice("satellite-b")
+    first = runtime.ledger.open_voice("satellite-a")
     entry.runtime_data = runtime
     result = await async_get_config_entry_diagnostics(hass, entry)
     by_satellite = {row["satellite"]: row for row in result["turns"]}
     assert first.turn_id != second.turn_id
-    for turn in (first, second):
+    for position, turn in enumerate((first, second), 1):
         sensor = TurnLatencySensor(turn.satellite, "device", runtime.ledger)
         assert (
-            by_satellite[turn.satellite].get("turn_id")
+            by_satellite[f"satellite {position}"].get("turn_id")
             == (sensor.extra_state_attributes["turn_id"])
             == turn.turn_id
         )

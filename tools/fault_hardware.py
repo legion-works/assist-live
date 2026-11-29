@@ -266,15 +266,18 @@ def event_ns(event: Row) -> int:
 def diagnostic_turns(
     snapshot: Row, registered_sensor: Row, events: list[Row], previous: str | None
 ) -> set[str]:
+    device_id = registered_sensor.get("device_id")
     unique_id = registered_sensor.get("unique_id")
-    suffix = "_last_turn_latency"
+    turns = snapshot.get("turns")
     if (
         registered_sensor.get("platform") != "assist_live"
+        or not isinstance(device_id, str)
+        or not device_id
         or not isinstance(unique_id, str)
-        or not unique_id.endswith(suffix)
+        or not unique_id.endswith("_last_turn_latency")
+        or not isinstance(turns, list)
     ):
         return set()
-    satellite = unique_id.removesuffix(suffix)
     bounds = [
         event["t_utc_ns"]
         for event in events
@@ -284,10 +287,9 @@ def diagnostic_turns(
         return set()
     return {
         record["turn_id"]
-        for record in snapshot["turns"]
+        for record in turns
         if isinstance(record, dict)
-        and record.get("satellite") == satellite
-        and satellite != "[redacted]"
+        and record.get("satellite_device_id") == device_id
         and record.get("turn_type") == "voice"
         and isinstance(record.get("turn_id"), str)
         and record["turn_id"] != previous

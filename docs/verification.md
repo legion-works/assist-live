@@ -5141,3 +5141,17 @@ The pinned client rejects empty audio frames and out-of-order TTS sentence marke
 ## Documentation checks
 
 Checked the setup and test instructions against the current code. The `test_design_links.py` tests gave `2 passed`.
+
+## Satellite diagnostics and endpoint rollback
+
+The diagnostics download, repair issues, and retry log use satellite numbers, not satellite keys. The log check applies only to assist-live loggers. Entity IDs and registry names did not change. The fault runner connects the turn to the latency sensor only if the two have the same Home Assistant device ID.
+
+A change to a different server clears the turn data that earlier versions read. This occurs before Home Assistant saves the new URL and after pending writes end. Tests checked rollback before and after reload. They also checked recovery of the cursor and open turns after re-upgrade. An equivalent URL keeps the saved state.
+
+The selected test files gave 966 satisfactory results. One TTS test did not run because Home Assistant 2026.10 collects the silent PCM before it starts playback. The tests did not use live devices.
+
+The diagnostics download gives a hint count, not a hint digest. Tests used an area with the satellite key as its name. One test made an entity available to Assist and one did not. The count stayed the same when the test changed the area name. Tests also checked that component setup removes repair issues with legacy IDs before a download with no enabled entries.
+
+A stale TTS voice test checked that the repair ID uses a satellite number and the voice, not the satellite key. Its repair text uses only the satellite number. Setup removes the legacy TTS voice IDs and keeps the new IDs.
+
+The selected test files gave 1021 satisfactory results and the same TTS skip. The tests found 17 faults in isolated copies of the code.

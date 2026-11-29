@@ -1,3 +1,6 @@
+import re
+from collections.abc import Iterable
+
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 
@@ -58,10 +61,30 @@ def stored_state_issue(hass: HomeAssistant, entry_id: str, active: bool) -> None
 
 
 @callback
+def remove_legacy_satellite_issues(hass: HomeAssistant) -> None:
+    # Core can reload an inactive issue with only its ID, and downloads include
+    # issues for every entry in the domain.
+    for domain, issue_id in tuple(ir.async_get(hass).issues):
+        if domain == DOMAIN and (
+            issue_id.endswith("_events")
+            or re.fullmatch(r".+_tts_unknown_tts_voice_.+", issue_id, re.DOTALL)
+        ):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+def satellite_positions(keys: Iterable[str]) -> dict[str, int]:
+    return {key: position for position, key in enumerate(keys, 1)}
+
+
+def satellite_label(position: int) -> str:
+    return f"satellite {position}"
+
+
+@callback
 def event_stream_issue(
-    hass: HomeAssistant, entry_id: str, satellite: str, active: bool
+    hass: HomeAssistant, entry_id: str, position: int, active: bool
 ) -> None:
-    issue_id = f"{entry_id}_{satellite}_events"
+    issue_id = f"{entry_id}_events_{position}"
     if active:
         ir.async_create_issue(
             hass,
@@ -70,7 +93,7 @@ def event_stream_issue(
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key="event_stream_unavailable",
-            translation_placeholders={"satellite": satellite},
+            translation_placeholders={"satellite": satellite_label(position)},
         )
     else:
         ir.async_delete_issue(hass, DOMAIN, issue_id)

@@ -5,7 +5,6 @@ import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import suppress
 from datetime import datetime, timedelta
-from typing import NotRequired, TypedDict
 
 from assist_live_client import AssistLiveClient
 from assist_live_client.models import HealthCapabilities, TimingEvent
@@ -29,12 +28,12 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
-from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassEntryKey
 
 from .const import (
     CONF_ENDPOINT_GENERATION,
+    CONF_ENDPOINT_STORAGE,
     CONF_FALLBACK_TTS_VOICE,
     DOMAIN,
     HEALTH_TIMEOUT,
@@ -43,6 +42,9 @@ from .ledger import TurnLedger
 from .repairs import (
     event_stream_issue,
     fallback_issue,
+    remove_legacy_satellite_issues,
+    satellite_label,
+    satellite_positions,
     speaker_destination_issue,
     stored_state_issue,
     update_issues,
@@ -51,17 +53,16 @@ from .routing import selected_pipelines
 from .server_auth import ServerAuth
 from .settings import FallbackMetadata, effective_settings
 from .stt_hints import STTHints
+from .turn_storage import (
+    SavedState,
+    reset_legacy_turn_store,
+    save_turn_state,
+    turn_store,
+    turn_store_lock,
+)
 
 PLATFORMS = [Platform.STT, Platform.TTS, Platform.SENSOR]
 _LOGGER = logging.getLogger(__name__)
-
-
-class SavedState(TypedDict):
-    version: int
-    turns: list[dict[str, str]]
-    cursors: dict[str, int]
-    endpoint_generation: NotRequired[int]
-    fallback_metadata: NotRequired[dict[str, FallbackMetadata]]
 
 
 _UNSAVED_STATE = HassEntryKey[SavedState](f"{DOMAIN}.unsaved_state")
@@ -76,9 +77,14 @@ class Runtime:
         self.client = client
         # The entry can change before this runtime saves its final state.
         self._endpoint_generation: int = entry.data.get(CONF_ENDPOINT_GENERATION, 0)
+        self._scoped = entry.data.get(CONF_ENDPOINT_STORAGE) is True
+        self._legacy_snapshot_pending = False
         self._reauth_deferred = False
         self.auth = ServerAuth(self._start_reauth)
         self._unsaved_state = hass.data.setdefault(_UNSAVED_STATE, {})
+        self.satellite_positions = satellite_positions(
+            entry.data["satellites"].values()
+        )
         self.hints = STTHints(hass, client, entry.data["satellites"].values())
         self.ledger = TurnLedger(client)
         self.hints.auth = self.ledger.auth = self.auth
@@ -94,9 +100,7 @@ class Runtime:
         self.update_options(entry)
         self.tasks: list[asyncio.Task[None]] = []
         self.unsub: list[Callable[[], None]] = []
-        self.store = Store[SavedState | list[dict[str, str]]](
-            hass, 1, f"{DOMAIN}.{entry.entry_id}.turns"
-        )
+        self.store = turn_store(hass, entry.entry_id, scoped=self._scoped)
         self.ledger.save = self._save
         self.cursors: dict[str, int] = {}
         self.fallback_metadata: dict[str, FallbackMetadata] = {}
@@ -105,7 +109,7 @@ class Runtime:
         self._sleep = asyncio.sleep
         self._last_saved: SavedState | None = {"version": 1, "turns": [], "cursors": {}}
         self._last_write = 0.0
-        self._save_lock = asyncio.Lock()
+        self._save_lock = turn_store_lock(hass, entry.entry_id)
         self._health_due = 0.0
         self._healthy: bool | None = None
         self.health_listeners: set[Callable[[], None]] = set()
@@ -186,10 +190,15 @@ class Runtime:
         self, *, cursor: tuple[str, int] | None = None, debounce: bool = False
     ) -> None:
         async with self._save_lock:
+            if self._endpoint_generation != self.entry.data.get(
+                CONF_ENDPOINT_GENERATION, 0
+            ):
+                return
             data = self._saved_state()
             if cursor is not None:
                 data["cursors"][cursor[0]] = cursor[1]
             if data == self._last_saved:
+                await self._reset_imported_legacy_state()
                 return
             if (
                 debounce
@@ -200,7 +209,7 @@ class Runtime:
                 and self.clock() - self._last_write < 5
             ):
                 return
-            await self.store.async_save(data)
+            await save_turn_state(self.store, data)
             # HA Store logs some write failures without raising them.
             if await self.store.async_load() != data:
                 raise HomeAssistantError(
@@ -210,18 +219,37 @@ class Runtime:
             self._last_saved = data
             self._last_write = self.clock()
             self._store_retry_due = 0.0
+            await self._reset_imported_legacy_state()
+
+    async def _reset_imported_legacy_state(self) -> None:
+        if self._legacy_snapshot_pending and self.hass.state is not CoreState.stopping:
+            await reset_legacy_turn_store(
+                self.hass, self.entry.entry_id, self._endpoint_generation
+            )
+            self._legacy_snapshot_pending = False
 
     async def start(self) -> None:
-        saved = self._unsaved_state.get(self.entry.entry_id)
-        await self._restore_saved(
-            saved if saved is not None else await self.store.async_load()
+        unsaved = self._unsaved_state.get(self.entry.entry_id)
+        saved = (
+            unsaved
+            if unsaved is not None
+            and unsaved.get("endpoint_generation", 0) == self._endpoint_generation
+            else await self.store.async_load()
         )
+        legacy = None
+        if self._scoped:
+            legacy = await turn_store(self.hass, self.entry.entry_id).async_load()
+            # The rollback writer replaces the reset record and omits its marker.
+            self._legacy_snapshot_pending = isinstance(legacy, list) or (
+                isinstance(legacy, dict) and "endpoint_generation" not in legacy
+            )
+        await self._restore_saved(saved, legacy)
         self.hints.start()
         for satellite in self.entry.data["satellites"].values():
             self.tasks.append(
                 self.hass.async_create_background_task(
                     self._events(satellite),
-                    f"assist-live-events-{satellite}",
+                    f"assist-live-events-{self.satellite_positions[satellite]}",
                 )
             )
         registry = er.async_get(self.hass)
@@ -255,9 +283,11 @@ class Runtime:
             )
         )
 
-    async def _restore_saved(self, saved: object) -> None:
+    def _read_saved(
+        self, saved: object, generation_expected: int
+    ) -> tuple[list[dict[str, str]], bool]:
         if saved is None:
-            return
+            return [], False
         invalid = False
         rows: object = []
         cursors: object = {}
@@ -277,7 +307,7 @@ class Runtime:
             invalid = True
         if type(generation) is not int or generation < 0:
             invalid = True
-        if invalid or generation != self._endpoint_generation:
+        if invalid or generation != generation_expected:
             rows, cursors = [], {}
         if not isinstance(rows, list):
             rows = []
@@ -311,7 +341,7 @@ class Runtime:
             invalid = True
         for key, value in cursors.items():
             if key in satellites and type(value) is int and 0 <= value < 1 << 64:
-                self.cursors[key] = value
+                self.cursors[key] = max(value, self.cursors.get(key, 0))
             else:
                 invalid = True
         settings = effective_settings(self.entry)
@@ -354,13 +384,25 @@ class Runtime:
             if "default_options" in values:
                 cached["default_options"] = dict(values["default_options"])
             self.fallback_metadata[part] = cached
-        await self.ledger.restore(valid_rows)
+        return valid_rows, invalid
+
+    async def _restore_saved(self, saved: object, legacy: object = None) -> None:
+        if saved is None and legacy is None:
+            return
+        legacy_rows, legacy_invalid = self._read_saved(
+            legacy, 0 if self._legacy_snapshot_pending else self._endpoint_generation
+        )
+        rows, invalid = self._read_saved(saved, self._endpoint_generation)
+        distinct_rows = {row["turn_id"]: row for row in (*rows, *legacy_rows)}
+        await self.ledger.restore(list(distinct_rows.values()))
         self._last_saved = None
+        invalid |= legacy_invalid
         if invalid:
             _LOGGER.warning("Dropped invalid stored turn data")
         stored_state_issue(self.hass, self.entry.entry_id, invalid)
 
     async def _events(self, satellite: str) -> None:
+        position = self.satellite_positions[satellite]
         while not self.auth.rejected:
             try:
                 stream = self.auth.stream(
@@ -380,7 +422,7 @@ class Runtime:
                         self.cursors[satellite] = envelope["event_id"]
                         self.failures[satellite] = 0
                         event_stream_issue(
-                            self.hass, self.entry.entry_id, satellite, False
+                            self.hass, self.entry.entry_id, position, False
                         )
                     raise ProtocolError("event stream ended")
                 finally:
@@ -390,20 +432,21 @@ class Runtime:
                 if self.auth.rejected:
                     break
                 await self._sleep(self._note_failure(satellite))
-        event_stream_issue(self.hass, self.entry.entry_id, satellite, False)
+        event_stream_issue(self.hass, self.entry.entry_id, position, False)
 
     def _note_failure(self, satellite: str) -> float:
         failures = self.failures.get(satellite, 0) + 1
         self.failures[satellite] = failures
         delay = (1.0, 2.0, 4.0, 8.0, 16.0, 30.0)[min(failures - 1, 5)]
+        position = self.satellite_positions[satellite]
         _LOGGER.debug(
             "Event retry for %s: consecutive failures=%s; delay=%s s",
-            satellite,
+            satellite_label(position),
             failures,
             delay,
         )
         if failures >= 3:
-            event_stream_issue(self.hass, self.entry.entry_id, satellite, True)
+            event_stream_issue(self.hass, self.entry.entry_id, position, True)
         return delay
 
     async def refresh_health(self) -> None:
@@ -582,6 +625,11 @@ def _remove_stale_device_entities(
         return False
     for entity in entities:
         registry.async_remove(entity.entity_id)
+    return True
+
+
+async def async_setup(hass: HomeAssistant, config: dict[str, object]) -> bool:
+    remove_legacy_satellite_issues(hass)
     return True
 
 

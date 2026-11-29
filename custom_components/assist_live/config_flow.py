@@ -17,11 +17,13 @@ from yarl import URL
 
 from .const import (
     CONF_ENDPOINT_GENERATION,
+    CONF_ENDPOINT_STORAGE,
     CONF_FALLBACK_TTS_VOICE,
     CONF_NOTIFY_TTS_FAILURE,
     DOMAIN,
 )
 from .settings import effective_settings
+from .turn_storage import reset_legacy_turn_store, turn_store_lock
 
 
 def request_key(url: str) -> tuple[str, str, int | None, str] | None:
@@ -375,11 +377,45 @@ class AssistLiveConfigFlow(config_entries.ConfigFlow, domain="assist_live"):
             ),
         )
 
+    async def _async_update_endpoint(
+        self,
+        entry: config_entries.ConfigEntry,
+        original_url: str,
+        url: str,
+        token: str,
+        bindings: set[str],
+    ) -> str | None:
+        async with turn_store_lock(self.hass, entry.entry_id):
+            if entry.data["token"] != token or entry.data["url"] != original_url:
+                return "server_changed"
+            if not _bindings_match(entry, bindings):
+                return "wrong_server"
+            self._abort_if_configured(url, token, except_entry_id=entry.entry_id)
+            changes: dict[str, Any] = {"url": url.rstrip("/")}
+            if request_key(url) != request_key(original_url):
+                generation = entry.data.get(CONF_ENDPOINT_GENERATION, 0) + 1
+                # Clear the fields before HA can save the new URL.
+                # The lock keeps the old runtime from replacing them.
+                try:
+                    await reset_legacy_turn_store(self.hass, entry.entry_id, generation)
+                except HomeAssistantError, OSError:
+                    return "turn_store_write_failed"
+                if entry.data["token"] != token:
+                    return "server_changed"
+                self._abort_if_configured(url, token, except_entry_id=entry.entry_id)
+                changes[CONF_ENDPOINT_GENERATION] = generation
+                changes[CONF_ENDPOINT_STORAGE] = True
+            if self.hass.config_entries.async_update_entry(
+                entry, data={**entry.data, **changes}
+            ):
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            return None
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
         entry = self._get_reconfigure_entry()
-        url = entry.data["url"]
+        original_url = url = entry.data["url"]
         errors: dict[str, str] = {}
         if user_input is not None:
             url = user_input["url"]
@@ -401,27 +437,12 @@ class AssistLiveConfigFlow(config_entries.ConfigFlow, domain="assist_live"):
                 finally:
                     await client.close()
                 if not errors:
-                    if entry.data["token"] != token:
-                        errors["base"] = "server_changed"
-                    elif not _bindings_match(entry, bindings):
-                        errors["base"] = "wrong_server"
-                    else:
-                        self._abort_if_configured(
-                            url, token, except_entry_id=entry.entry_id
-                        )
-                        url = url.rstrip("/")
-                        data = {**entry.data, "url": url}
-                        if key != request_key(entry.data["url"]):
-                            data[CONF_ENDPOINT_GENERATION] = (
-                                entry.data.get(CONF_ENDPOINT_GENERATION, 0) + 1
-                            )
-                        if self.hass.config_entries.async_update_entry(
-                            entry, data=data
-                        ):
-                            self.hass.config_entries.async_schedule_reload(
-                                entry.entry_id
-                            )
+                    error_code = await self._async_update_endpoint(
+                        entry, original_url, url, token, bindings
+                    )
+                    if error_code is None:
                         return self.async_abort(reason="reconfigure_successful")
+                    errors["base"] = error_code
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(

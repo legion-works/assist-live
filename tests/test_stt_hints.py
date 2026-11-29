@@ -208,9 +208,11 @@ async def test_setup_sends_exposed_names_aliases_and_areas(hass, hint_runtime):
         ("satellite-b", expected),
     ], "setup_sends_each_satellite"
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-    for satellite in ("satellite-a", "satellite-b"):
-        row = diagnostics["stt_hints"][satellite]
-        assert row["count"] == 4, "hint_count"
+    for position, satellite in enumerate(("satellite-a", "satellite-b"), 1):
+        assert diagnostics["stt_hints"][f"satellite {position}"] == {
+            "count": 4,
+        }
+        row = runtime.hints.status[satellite]
         assert row["digest"] == state["accepted"][satellite]["digest"], "hint_digest"
         assert row["not_sent"] == 0, "hint_overflow"
         assert row["last_result"] == "sent", "hint_send_result"
@@ -410,7 +412,7 @@ async def test_no_hints_sent_to_cloud_or_older_server(hass, hint_runtime, suppor
     assert "stt_hints" in diagnostics, "unsupported_hint_diagnostics_present"
     assert all(
         row["last_result"] == "skipped_no_support" and row["last_send"] is None
-        for row in diagnostics["stt_hints"].values()
+        for row in runtime.hints.status.values()
     ), "unsupported_result"
 
 
@@ -426,7 +428,7 @@ async def test_send_failure_is_counted_retried_and_private(hass, hint_runtime, c
     assert diagnostics.get("stt_hints_failures") == 2, "hint_failures_counted"
     assert all(
         row["last_result"] == "failed" and row["last_send"] is None
-        for row in diagnostics["stt_hints"].values()
+        for row in runtime.hints.status.values()
     ), "failed_result_without_send_time"
     assert runtime.server_healthy and runtime.ledger.snapshot() == before, (
         "hint_failure_no_turn_effect"
@@ -481,14 +483,14 @@ async def test_diagnostics_count_names_over_500(hass, hint_runtime):
     await advance(hass, 6)
     assert state["requests"], "overflow_list_sent"
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-    assert all(
-        row["count"] == 500 and row["not_sent"] == 14
-        for row in diagnostics["stt_hints"].values()
-    ), "overflow_diagnostics_count_unique_names"
+    assert all(row == {"count": 500} for row in diagnostics["stt_hints"].values()), (
+        "overflow_diagnostics_count_unique_names"
+    )
+    assert all(row["not_sent"] == 14 for row in runtime.hints.status.values())
 
 
 async def test_support_downgrade_stops_sends_after_registry_change(hass, hint_runtime):
-    runtime, entry, state, entity_id = hint_runtime
+    runtime, _, state, entity_id = hint_runtime
     await refresh(hass, runtime)
     state["requests"].clear()
     state["support"] = False
@@ -496,10 +498,9 @@ async def test_support_downgrade_stops_sends_after_registry_change(hass, hint_ru
     await hass.async_block_till_done()
     await advance(hass, 6)
     assert not state["requests"], "change_checks_fresh_support_before_send"
-    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert all(
         row["last_result"] == "skipped_no_support"
-        for row in diagnostics["stt_hints"].values()
+        for row in runtime.hints.status.values()
     ), "downgrade_result"
 
 
@@ -529,15 +530,12 @@ async def test_hanging_hint_request_does_not_delay_fallback_turn(
 
 
 async def test_success_time_survives_failed_send(hass, hint_runtime):
-    runtime, entry, state, _ = hint_runtime
+    runtime, _, state, _ = hint_runtime
     await refresh(hass, runtime)
-    first = await async_get_config_entry_diagnostics(hass, entry)
+    first = {key: row["last_send"] for key, row in runtime.hints.status.items()}
     state["fail"] = True
     state["accepted"].clear()
     await refresh(hass, runtime)
-    failed = await async_get_config_entry_diagnostics(hass, entry)
-    for satellite, row in failed["stt_hints"].items():
+    for satellite, row in runtime.hints.status.items():
         assert row["last_result"] == "failed", "retry_failure_result"
-        assert row["last_send"] == first["stt_hints"][satellite]["last_send"], (
-            "last_success_time_retained"
-        )
+        assert row["last_send"] == first[satellite], "last_success_time_retained"

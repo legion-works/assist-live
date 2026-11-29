@@ -319,7 +319,7 @@ async def test_fresh_equal_tts_voice_health_clears_refusal(hass, client, ledger)
         TTSAudioRequest("en", {"voice": "voice-1"}, text())
     )
     assert [chunk async for chunk in response.data_gen] == [b"fallback"]
-    issue_id = f"{forward.unique_id}_unknown_tts_voice_voice-1"
+    issue_id = "test-entry_unknown_tts_voice_1_voice-1"
     issues = ir.async_get(hass)
     forward.async_get_supported_voices("en")
     assert issues.async_get_issue("assist_live", issue_id) is not None

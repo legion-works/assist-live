@@ -36,6 +36,7 @@ async def fallback_entry(pipeline_hass, client, enable_custom_integrations):  # 
     with patch("custom_components.assist_live.AssistLiveClient", return_value=client):
         assert await hass.config_entries.async_setup(entry.entry_id)
         yield hass, entry
+        await hass.async_block_till_done()
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 

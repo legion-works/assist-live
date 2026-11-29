@@ -388,7 +388,7 @@ The integration makes a list of the names that Assist can use.
 The list has the names and aliases of the entities that HA makes available to Assist, and the area names.
 Each name has 1 to 64 characters and a minimum of one letter.
 The integration changes names to lower case, removes spaces at the two ends, and removes duplicates.
-A list has a maximum of 500 names in a stable order. Diagnostics record the number of names that the integration did not send.
+A list has a maximum of 500 names in a stable order.
 
 The integration sends the list for each satellite with `PUT /v1/satellites/{satellite}/hints`.
 It sends the list at setup and 5 s after a change in the entity registry, the area registry, or the Assist entity list.
@@ -398,7 +398,8 @@ It also sends the list when the health response gives a different list digest fo
 The server refuses a list that does not obey these rules with `invalid_hints`.
 
 The server keeps each list in memory only. The integration and the server do not write the names to logs or to the turn store.
-Diagnostics and the health response give only the number of names and the SHA-256 digest of the list.
+Diagnostics give the number of hints for each satellite. They do not give the names or their digest.
+The health response gives the number of names and the SHA-256 digest of the list.
 The health response gives `stt_hints`, which shows if the STT provider uses the list.
 
 The local Parakeet provider uses the list in the beam search of the last transcript (context biasing).

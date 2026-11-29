@@ -215,7 +215,14 @@ async def wire(
         ):
             harness.client = client
             harness.entry = MockConfigEntry(
-                domain="assist_live", data={"satellites": {}, "local_only": True}
+                domain="assist_live",
+                data={
+                    "satellites": {
+                        "device-a": "satellite-a",
+                        "device-b": "satellite-b",
+                    },
+                    "local_only": True,
+                },
             )
             harness.runtime = Runtime(hass, harness.entry, client)
             harness.runtime.ledger.clock = hass.loop.time

@@ -45,6 +45,7 @@ def entity(client, ledger, fallback):
         ledger,
         getattr(fallback, "entity_id", None) or "tts.standard",
         "test-entry",
+        position=1,
     )
 
     def resolve():

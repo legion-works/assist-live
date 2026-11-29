@@ -219,6 +219,7 @@ async def test_reconfigure_updates_endpoint_after_verifying_bindings(
             expected = {**data, "url": url.rstrip("/")}
             if case in {"match", "http"}:
                 expected["endpoint_generation"] = 1
+                expected["endpoint_storage"] = True
             assert entry.data == expected
             assert entry.options == {"local_only": True}
             if case == "same_url":
@@ -1544,7 +1545,7 @@ async def test_poison_event_retries_with_repair_backoff_and_no_cursor_skip(
     await runtime.start()
     try:
         await asyncio.wait_for(reached.wait(), 1)
-        issue_id = f"{runtime_entry.entry_id}_satellite-a_events"
+        issue_id = f"{runtime_entry.entry_id}_events_1"
         assert ir.async_get(hass).async_get_issue("assist_live", issue_id)
         assert runtime.failures == {"satellite-a": 6}
         assert runtime.cursors.get("satellite-a", 0) == 0
@@ -1730,9 +1731,9 @@ async def test_maintenance_store_failure_uses_backoff(hass, client, runtime_entr
             await runtime._maintenance(None)
         assert save.await_count == 3
         assert runtime.failures == {"satellite-a": 3, "satellite-b": 3}
-        for key in ("satellite-a", "satellite-b"):
+        for position in (1, 2):
             assert ir.async_get(hass).async_get_issue(
-                "assist_live", f"{runtime_entry.entry_id}_{key}_events"
+                "assist_live", f"{runtime_entry.entry_id}_events_{position}"
             )
 
 
@@ -1780,7 +1781,7 @@ def test_real_store_file_failure_is_detected_and_raises_repair(tmp_path):
             runtime.ledger.open_voice("satellite-a")
             try:
                 with (
-                    patch("homeassistant.helpers.storage.write_utf8_file",
+                    patch("homeassistant.helpers.storage.write_utf8_file_atomic",
                           side_effect=WriteError("test file-layer failure")) as write,
                     patch("homeassistant.components.assist_pipeline.async_get_pipelines",
                           return_value=[]),
@@ -1792,7 +1793,7 @@ def test_real_store_file_failure_is_detected_and_raises_repair(tmp_path):
                     assert runtime.failures["satellite-a"] == 3
                     assert runtime._last_saved == initial
                     assert ir.async_get(hass).async_get_issue(
-                        "assist_live", "disk-test_satellite-a_events")
+                        "assist_live", "disk-test_events_1")
                     assert path.read_bytes() == before
                 print("PASS real Store: 3 file-layer failures detected; "
                       "unchanged disk; repair raised")

@@ -46,7 +46,7 @@ It sends them only when server health reports `stt_hints=true` for a local STT p
 The server keeps these names in memory only. It does not send the list to a cloud provider.
 
 The integration keeps its list in memory too. It does not add names to logs, diagnostics, repair issues, or timing events.
-Diagnostics contain only counts, the list digest, the send result, and the time of the last satisfactory send for each satellite.
+Diagnostics give the number of hints for each satellite. They do not give the list digest or show changes when the count stays the same.
 The failure counter and error-class log contain no names. See [configuration](configuration.md#stt-name-hints) for the send conditions.
 
 ## Content and records

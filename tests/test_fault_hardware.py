@@ -1081,6 +1081,7 @@ def cancel_fakes(tmp_path, monkeypatch):
         "mute_state": lambda: "off",
         "pipeline_event_time": lambda _: "2026-01-01T00:00:00+00:00",
         "latency_unique_id": "satellite-a_last_turn_latency",
+        "latency_device_id": "virtual-device",
         "latency_state": lambda: {
             "state": "unknown",
             "attributes": {
@@ -1128,6 +1129,7 @@ def cancel_fakes(tmp_path, monkeypatch):
         }:
             return {
                 "unique_id": state["latency_unique_id"],
+                "device_id": state["latency_device_id"],
                 "platform": "assist_live",
             }
         if kind == "config/entity_registry/list":

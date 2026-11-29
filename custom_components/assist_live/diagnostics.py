@@ -6,14 +6,17 @@ from homeassistant.components import assist_pipeline
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from . import AssistLiveConfigEntry
 from .config_flow import destination, entity_iot_class
+from .const import DOMAIN
+from .repairs import satellite_label, satellite_positions
 from .routing import selected_pipelines
 from .settings import effective_settings
 from .tts import AssistLiveTTS, fallback_engine
 
-# The loaded output also has no address, token, entity ID, or device ID.
+# The loaded output has no address, token, or entity ID.
 # The voices and pipelines keys use device IDs.
 ENTRY_REDACT = {
     "fallback_stt",
@@ -84,6 +87,11 @@ async def async_get_config_entry_diagnostics(
             else:
                 full_file += 1
     settings = effective_settings(entry)
+    satellites = entry.data.get("satellites", {})
+    labels = {
+        key: satellite_label(position)
+        for key, position in satellite_positions(satellites.values()).items()
+    }
     fallbacks = {}
     decisions = []
     for part in ("stt", "tts"):
@@ -113,7 +121,7 @@ async def async_get_config_entry_diagnostics(
         if selectors
         else {}
     )
-    for device in settings.get("satellites", {}):
+    for device, satellite in satellites.items():
         pipeline = selected.get(selectors.get(device))
         value = (
             await entity_iot_class(hass, pipeline.conversation_engine)
@@ -122,12 +130,25 @@ async def async_get_config_entry_diagnostics(
         )
         agents.append(
             {
+                "satellite": labels[satellite],
                 "iot_class": safe_label(value) if value else None,
                 "destination": destination(value),
             }
         )
     turns = []
+    registry = er.async_get(hass)
     for record in runtime.ledger.latest.values():
+        satellite = record.turn.satellite
+        label = labels.get(satellite)
+        sensor_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{satellite}_last_turn_latency"
+        )
+        sensor = registry.async_get(sensor_id) if sensor_id else None
+        device_id = (
+            sensor.device_id
+            if label is not None and sensor and sensor.config_entry_id == entry.entry_id
+            else None
+        )
         turns.append(
             {
                 "turn_id": record.turn.turn_id,
@@ -143,7 +164,8 @@ async def async_get_config_entry_diagnostics(
                     if record.server_audio_samples is not None
                     else {}
                 ),
-                "satellite": safe_label(record.turn.satellite),
+                "satellite": label,
+                "satellite_device_id": device_id,
                 "destinations": [
                     {
                         "part": safe_label(row["part"]),
@@ -219,12 +241,9 @@ async def async_get_config_entry_diagnostics(
         "protocol_version": 1,
         "tts_fallback": {"streaming": streaming, "full_file": full_file},
         "stt_hints": {
-            (
-                label
-                if (label := safe_label(satellite)) != "[redacted]"
-                else f"[redacted:{index}]"
-            ): dict(row)
-            for index, (satellite, row) in enumerate(runtime.hints.status.items(), 1)
+            labels[satellite]: {"count": row["count"]}
+            for satellite, row in runtime.hints.status.items()
+            if satellite in labels
         },
         "stt_hints_failures": runtime.hints.failures,
         "failures": dict(runtime.ledger.failures),
