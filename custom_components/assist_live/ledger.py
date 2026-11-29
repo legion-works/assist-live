@@ -2,8 +2,9 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 from uuid import uuid7
 
 from assist_live_client import AssistLiveClient
@@ -18,6 +19,10 @@ from .const import (
     TIMING_EVENT_TIMEOUT,
 )
 from .server_auth import ServerAuth
+
+if TYPE_CHECKING:
+    from .tts_timing import TTSStartTiming
+    from .turn_storage import SaveTurn
 
 _LOGGER = logging.getLogger(__name__)
 _PLAYBACK_MARKER_LIMIT = 8
@@ -72,6 +77,7 @@ class Record:
         "streamed", "early_start", "in_stream_fallback", "fallback", "unknown"
     ] = "unknown"
     reply_start: Literal["early"] | None = None
+    tts_start_warned: bool = False
     server_refusals: dict[str, str] = field(default_factory=dict)
     fallback_reasons: dict[str, FallbackReason] = field(default_factory=dict)
     server_audio_samples: int | None = None
@@ -135,7 +141,7 @@ class TurnLedger:
         }
         self.late_server_failures = 0
         self.early_reply_starts = 0
-        self.save: Callable[[], Awaitable[None]] | None = None
+        self.save: SaveTurn | None = None
         self.record_transcripts = False
         self.latest: dict[str, Record] = {}
         self.listeners: set[Callable[[], None]] = set()
@@ -646,10 +652,18 @@ class TurnLedger:
             # The parent window starts when the ledger can pair the markers.
             self._close(record, "playback_end", closed_at=received_at)
 
-    async def connect(self, turn: TurnOpen) -> bool:
+    async def connect(
+        self, turn: TurnOpen, *, timing: TTSStartTiming | None = None
+    ) -> bool:
         record = self.records.get(turn.turn_id)
         if self.save is not None:
-            await self.save()
+            if timing is None:
+                await self.save()
+            else:
+                with timing.save(
+                    "connect_save", "connect_turn_store_lock_wait"
+                ) as wait:
+                    await self.save(lock_wait=wait)
         if record is None or self.current(turn.satellite) != turn:
             return False
         if turn.turn_id in self._connected:
@@ -658,15 +672,21 @@ class TurnLedger:
             return False
         # Maintenance can open this turn before its entity connects.
         if opened := self._opening.get(turn.turn_id):
-            async with asyncio.timeout(10):
-                await opened.wait()
+            with (
+                timing.measure("concurrent_open_wait")
+                if timing is not None
+                else nullcontext()
+            ):
+                async with asyncio.timeout(10):
+                    await opened.wait()
             return (
                 turn.turn_id in self._connected and self.current(turn.satellite) == turn
             )
         self._opening[turn.turn_id] = asyncio.Event()
         try:
-            async with asyncio.timeout(10):
-                await self.auth.request(self.client.open_turn, turn)
+            with timing.measure("open_post") if timing is not None else nullcontext():
+                async with asyncio.timeout(10):
+                    await self.auth.request(self.client.open_turn, turn)
             self._pending_opens.pop(turn.turn_id, None)
             self._connected.add(turn.turn_id)
             self.schedule_events()

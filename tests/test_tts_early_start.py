@@ -116,7 +116,7 @@ async def test_slow_turn_save_counts_toward_early_start_deadline(
     waits = []
     wait = asyncio.wait
 
-    async def save():
+    async def save(*, lock_wait=None):
         nonlocal elapsed
         elapsed = 0.08
 

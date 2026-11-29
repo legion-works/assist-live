@@ -1,6 +1,7 @@
 import asyncio
-from collections.abc import Mapping
-from typing import NotRequired, TypedDict
+from collections.abc import Awaitable, Mapping
+from dataclasses import dataclass
+from typing import NotRequired, Protocol, TypedDict
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -22,6 +23,17 @@ class SavedState(TypedDict):
 type TurnState = SavedState | list[dict[str, str]]
 type TurnStore = Store[TurnState]
 _STORE_LOCKS = HassEntryKey[asyncio.Lock](f"{DOMAIN}.turn_store_locks")
+
+
+@dataclass(slots=True)
+class StoreLockWait:
+    seconds: float | None = None
+
+
+class SaveTurn(Protocol):
+    def __call__(
+        self, *, lock_wait: StoreLockWait | None = None
+    ) -> Awaitable[None]: ...
 
 
 def turn_store_lock(hass: HomeAssistant, entry_id: str) -> asyncio.Lock:

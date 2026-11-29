@@ -5174,3 +5174,15 @@ The selected tests gave 222 satisfactory results on each of HA 2026.10.4 and 202
 
 Tests use the earlier integration to read the new configuration and turn stores. After a server change, the earlier integration reads only the new server's state. With no server change, it keeps the cursor and the open turn ID.
 A test also loads the previous configuration from disk after the turn store saves. The next server change uses a higher generation than the turn store.
+
+## TTS start timing
+
+The tests use a controlled clock to check the warning limit, slow saves and opens, and the first text after HA gets the stream.
+The boundary test found an incorrect warning limit in a test-only change.
+The selected tests gave 205 satisfactory results on HA 2026.10.4 and 206 on HA 2026.11.3.
+The HA 2026.10.4 run does not include the FLAC case because this version buffers the silent audio.
+Ruff, mypy, and the Git whitespace check gave satisfactory results.
+
+The review tests show that the integration logs after the store lock is free and does not log a different entry's save for this turn.
+The first server audio time shows when the integration gets audio, not when HA reads it.
+The updated tests gave 250 satisfactory results on HA 2026.10.4 and 251 on HA 2026.11.3.

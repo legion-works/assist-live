@@ -126,6 +126,29 @@ Server-path failures stay in local diagnostics. Only fallback failures give inte
 The server must first accept `fallback_used` with `part: tts` for the same turn.
 Without that accepted marker, the failure stays in local diagnostics, also before the integration adds a destination row.
 
+Look for `TTS start slow` in the HA log when a reply starts late.
+The integration gives a warning if HA gets the stream more than 2 s after the request starts.
+The same limit applies to the first text from HA.
+The limit also applies if the stream cannot start, for example when a new turn replaces the current turn.
+Only one warning occurs for each turn.
+The warning gives the turn ID, the satellite position, and the time from the start of the request in `elapsed_ms`.
+
+Compare `store_save_ms`, `health_ms`, and `connect_ms` to see how long each step took.
+The save time includes `turn_store_lock_wait_ms`.
+The connect time includes `connect_save_ms`.
+If the turn is not open, the connect time also includes `open_post_ms` or `concurrent_open_wait_ms`.
+The connect save time includes `connect_turn_store_lock_wait_ms`.
+The integration logs each lock wait after the save releases the lock.
+
+The text, format, audio, silent audio, fallback, and stream times are from the start of the request.
+A `-` means the step did not occur before the warning.
+
+Set `custom_components.assist_live.tts_timing` to `debug` to see `TTS start timing` lines for each step, also after the warning.
+The health line gives the selection result.
+The `early_silence` line shows that the integration selected a start with silent audio. It does not show that HA read it.
+The `first_server_audio` line shows when the integration got the audio from the server, not when HA read it.
+These lines do not contain reply text, voice names, satellite keys, tokens, or URLs.
+
 Diagnostics give the protocol version, failure counts, and the number of TTS entities in each fallback mode.
 The modes are `streaming` and `full_file`.
 The counts start at integration setup and include `fallback_used`, `stt_failed`, and `tts_failed`.

@@ -33,6 +33,7 @@ from .ledger import FallbackReason, TurnLedger, stream_failure_reason
 from .repairs import fallback_issue, satellite_label, satellite_positions
 from .settings import FallbackMetadata, effective_settings
 from .tts_fallback import compatible_pcm
+from .tts_timing import TTSStartTiming
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -245,6 +246,7 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
     async def async_stream_tts_audio(
         self, request: TTSAudioRequest
     ) -> tts.TTSAudioResponse:
+        started = self.ledger.clock()
         loop = asyncio.get_running_loop()
         deadline = loop.time() + EARLY_START_DELAY
         engine = self.resolve_fallback()
@@ -268,13 +270,37 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
                 translation_domain=DOMAIN, translation_key="tts_language_unavailable"
             )
         turn = self.ledger.open_tts(self.satellite)
+        timing = TTSStartTiming(
+            self.ledger.clock,
+            started,
+            self.ledger.records[turn.turn_id],
+            satellite_label(self._position),
+        )
+        try:
+            return await self._stream_open_turn(request, timing, deadline)
+        except Exception as error:
+            timing.checkpoint(
+                "turn_superseded"
+                if isinstance(error, HomeAssistantError)
+                and error.translation_key == "tts_turn_superseded"
+                else "start_error"
+            )
+            raise
+
+    async def _stream_open_turn(
+        self, request: TTSAudioRequest, timing: TTSStartTiming, deadline: float
+    ) -> tts.TTSAudioResponse:
+        loop = asyncio.get_running_loop()
+        turn_record = timing.record
+        turn = turn_record.turn
         voice = request.options.get("voice")
-        turn_record = self.ledger.records[turn.turn_id]
         turn_record.voice = voice
         if self.ledger.save is not None:
-            await self.ledger.save()
+            with timing.save("store_save", "turn_store_lock_wait") as wait:
+                await self.ledger.save(lock_wait=wait)
         reason: FallbackReason = "server_unhealthy"
         error_class = "None"
+        health_started = timing.clock()
         try:
             async with asyncio.timeout(HEALTH_TIMEOUT):
                 health = await self.ledger.auth.request(
@@ -294,8 +320,14 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
             )
             error_class = type(error).__name__
             healthy = False
+        timing.mark(
+            "health",
+            duration=timing.clock() - health_started,
+            result="selected" if healthy else reason,
+        )
         if healthy:
-            connected = await self.ledger.connect(turn)
+            with timing.measure("connect"):
+                connected = await self.ledger.connect(turn, timing=timing)
             if self.ledger.current(self.satellite) != turn:
                 _LOGGER.debug("turn superseded during open")
                 self.ledger.schedule_events()
@@ -319,6 +351,8 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
                 async for part in request.message_gen:
                     if not part:
                         continue
+                    if not buffer:
+                        timing.checkpoint("first_text")
                     if len(part) > 16384 or size + len(part) > 16384:
                         failure = HomeAssistantError(
                             translation_domain=DOMAIN,
@@ -404,6 +438,7 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
         async def fallback(
             parts: AsyncGenerator[str] | None = None,
         ) -> tts.TTSAudioResponse:
+            timing.mark("fallback_start")
             engine = self.resolve_fallback()
             if engine is None:
                 fallback_issue(
@@ -475,6 +510,20 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
         wav_header: bytes | None = None
         completed = 0
         text_end: int | None = None
+        audio_timed = False
+
+        def note_server_audio() -> None:
+            nonlocal audio_timed
+            if not audio_timed:
+                timing.mark("first_server_audio")
+                audio_timed = True
+
+        async def read_pending() -> TTSAudio | TTSFormat | TTSSentenceEnd:
+            assert server is not None
+            item = await anext(server)
+            if isinstance(item, TTSAudio) and item.data:
+                note_server_audio()
+            return item
 
         async def close_server() -> None:
             nonlocal pending
@@ -495,7 +544,7 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
                         and audio_format.rate == EARLY_START_RATE
                     ):
                         # Cancellation of anext also closes the server stream.
-                        pending = asyncio.ensure_future(anext(server))
+                        pending = asyncio.ensure_future(read_pending())
                         ready, _ = await asyncio.wait(
                             (pending,), timeout=max(0, deadline - loop.time())
                         )
@@ -519,6 +568,7 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
                         byte_rate = item.rate * item.channels * item.width
                         block_align = item.channels * item.width
                         audio_format = item
+                        timing.mark("server_format")
                         turn_record.audio_format = {
                             "codec": item.codec,
                             "rate": item.rate,
@@ -531,6 +581,7 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
                         if not item.data:
                             continue
                         first_audio = item
+                        note_server_audio()
                         self.ledger.mark(turn.turn_id, "tts_audio_received")
                         break
                     elif isinstance(item, TTSSentenceEnd):
@@ -638,6 +689,7 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
                         if early_start and not received_audio:
                             if not item.data:
                                 continue
+                            note_server_audio()
                             self.ledger.mark(turn.turn_id, "tts_audio_received")
                             received_audio = True
                         yield item.data
@@ -747,13 +799,18 @@ class AssistLiveTTS(AssistLiveEntity, tts.TextToSpeechEntity):
                     await cleanup()
 
             turn_record.tts_audio_output = "fallback"
-            return tts.TTSAudioResponse(response.extension, fallback_output())
+            result = tts.TTSAudioResponse(response.extension, fallback_output())
+            timing.checkpoint("stream_return")
+            return result
         stream = output()
         if early_start:
             await anext(stream)
             turn_record.reply_start = "early"
             turn_record.tts_audio_output = "early_start"
             self.ledger.early_reply_starts += 1
+            timing.mark("early_silence")
         else:
             turn_record.tts_audio_output = "streamed"
-        return tts.TTSAudioResponse("wav", stream)
+        result = tts.TTSAudioResponse("wav", stream)
+        timing.checkpoint("stream_return")
+        return result

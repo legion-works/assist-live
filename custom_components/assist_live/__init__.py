@@ -56,6 +56,7 @@ from .settings import FallbackMetadata, effective_settings
 from .stt_hints import STTHints
 from .turn_storage import (
     SavedState,
+    StoreLockWait,
     save_turn_state,
     stored_generation,
     turn_store,
@@ -191,9 +192,16 @@ class Runtime:
         return data
 
     async def _save(
-        self, *, cursor: tuple[str, int] | None = None, debounce: bool = False
+        self,
+        *,
+        cursor: tuple[str, int] | None = None,
+        debounce: bool = False,
+        lock_wait: StoreLockWait | None = None,
     ) -> None:
+        lock_started = self.clock() if lock_wait is not None else 0.0
         async with self._save_lock:
+            if lock_wait is not None:
+                lock_wait.seconds = self.clock() - lock_started
             url = self.entry.data.get("url", "")
             if (
                 self._endpoint_id is None
