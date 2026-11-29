@@ -386,6 +386,12 @@ async def test_yaml_setup_cleans_persisted_legacy_issues_with_all_entries_disabl
                     "domain": "assist_live",
                     "is_persistent": False,
                     "issue_id": issue_id,
+                    # Registry 1.3 (HA 2026.11) stores the entry; 1.2 has no field.
+                    **(
+                        {"config_entry_id": None}
+                        if ir.STORAGE_VERSION_MINOR >= 3
+                        else {}
+                    ),
                 }
                 for issue_id in (*legacy_issues, *retained_issues)
             ]
