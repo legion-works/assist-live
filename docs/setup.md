@@ -186,6 +186,8 @@ The HA store keeps one cursor for each satellite key, with the open turn IDs for
 When reconfiguration changes the normalized endpoint, the integration increases its endpoint generation.
 On reload, it discards the previous cursors and open turn IDs.
 An equivalent URL or token-only reauthentication keeps this state.
+If you change the server URL while an older integration version is installed, an upgrade can keep an incorrect event position.
+After the upgrade, reconfigure with a different URL and then the correct one to set it again.
 
 Cursor-only writes occur at most one time in 5 s. Turn changes save immediately before audio forwarding.
 When HA removes the entry from service, it saves pending cursor changes.

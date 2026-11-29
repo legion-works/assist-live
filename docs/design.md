@@ -607,6 +607,9 @@ Reports give the quality of playback markers.
   The end time must be at or after the start time. The ledger can receive the end before the start.
   The ledger keeps the eight newest start timestamps and the eight newest end timestamps of an open voice turn.
   Without this start, the end does not close the turn. The turn has a 120 s limit from the time it opens.
+  Playback events have no turn or playback identifier, and the server store uses an almost equivalent rule of its own.
+  In rare timing, the ledger can keep a turn open that the server completed. A follow-up turn then has no parent.
+  This changes only turn records and measurements.
 - A `tts_only` turn, such as an announcement, can close on `playback_end` alone.
   The satellite state `idle` does not close a turn.
 - Device events wait for a turn of the same satellite for 5 s, then become `unmatched`.
