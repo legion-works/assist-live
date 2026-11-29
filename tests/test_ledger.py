@@ -1,7 +1,200 @@
+from itertools import permutations
 from uuid import UUID
 
+import pytest
 
-async def test_voice_overlap_announcement_followup_and_idle(ledger):
+
+def observe(ledger, turn, stage, t_utc_ns, *, source="device"):
+    ledger.observe(
+        {
+            "turn_id": turn.turn_id,
+            "satellite": turn.satellite,
+            "stage": stage,
+            "source": source,
+            "t_utc_ns": t_utc_ns,
+            "quality": "proxy" if source == "device" else "measured",
+        }
+    )
+
+
+@pytest.mark.parametrize("delayed_start", [False, True])
+async def test_early_playback_does_not_split_voice_reply(
+    ledger, client, drain_timing_events, monkeypatch, delayed_start
+):
+    monkeypatch.setattr("custom_components.assist_live.ledger.time.time_ns", lambda: 10)
+    turn = ledger.open_voice("satellite-a")
+    assert await ledger.connect(turn)
+    record = ledger.records[turn.turn_id]
+
+    if delayed_start:
+        ledger.mark(turn.turn_id, "stt_final_received")
+    observe(ledger, turn, "playback_start", 9)
+    observe(ledger, turn, "playback_end", 11 if delayed_start else 9)
+    assert ledger.current(turn.satellite) == turn
+    assert record.closed_by is None
+    assert record.timings["playback_start"]["t_utc_ns"] == 9
+    assert "playback_end" in record.stages
+
+    if not delayed_start:
+        ledger.mark(turn.turn_id, "stt_final_received")
+    ledger.satellite_state(turn.satellite, "responding")
+    assert ledger.open_tts(turn.satellite) == turn
+    ledger.mark(turn.turn_id, "tts_first_text")
+    ledger.schedule_events()
+    await drain_timing_events(ledger)
+    events = [call.args[0] for call in client.event.await_args_list]
+    assert [(event.stage, event.turn_id, event.data) for event in events] == [
+        ("stt_final_received", turn.turn_id, {}),
+        ("satellite_state", turn.turn_id, {"state": "responding"}),
+        ("tts_first_text", turn.turn_id, {}),
+    ]
+    client.open_turn.assert_awaited_once_with(turn)
+
+    observe(ledger, turn, "playback_start", 12)
+    assert ledger.current(turn.satellite) == turn
+    observe(ledger, turn, "playback_end", 13)
+    assert ledger.current(turn.satellite) is None
+    assert record.closed_by == "playback_end"
+    assert list(ledger.records) == [turn.turn_id]
+
+
+@pytest.mark.parametrize("boundary", ["stt_final", "tts_text_received"])
+def test_voice_playback_end_requires_start(ledger, boundary):
+    turn = ledger.open_voice("satellite-a")
+    observe(ledger, turn, boundary, 10, source="server")
+    observe(ledger, turn, "playback_end", 11)
+    assert ledger.current(turn.satellite) == turn
+    observe(ledger, turn, "playback_start", 12)
+    assert ledger.current(turn.satellite) == turn
+    observe(ledger, turn, "playback_end", 13)
+    assert ledger.current(turn.satellite) is None
+
+
+@pytest.mark.parametrize("followup_time, has_parent", [(13.999, True), (14.0, False)])
+async def test_end_first_reply_uses_pair_completion_time(
+    ledger, followup_time, has_parent
+):
+    now = 0.0
+    ledger.clock = lambda: now
+    turn = ledger.open_voice("satellite-a")
+    assert await ledger.connect(turn)
+    observe(ledger, turn, "stt_final", 10, source="server")
+
+    now = 1.0
+    observe(ledger, turn, "playback_end", 30)
+    assert ledger.current(turn.satellite) == turn
+    assert ledger.open_tts(turn.satellite) == turn
+
+    now = 4.0
+    observe(ledger, turn, "playback_start", 20)
+    assert ledger.current(turn.satellite) is None
+    assert ledger.records[turn.turn_id].closed_by == "playback_end"
+
+    now = followup_time
+    followup = ledger.open_voice(turn.satellite)
+    assert followup.parent_turn_id == (turn.turn_id if has_parent else None)
+
+
+@pytest.mark.parametrize("start", [None, 5])
+def test_unmatched_or_early_playback_end_does_not_close(ledger, start):
+    now = 0.0
+    ledger.clock = lambda: now
+    turn = ledger.open_voice("satellite-a")
+    record = ledger.records[turn.turn_id]
+    observe(ledger, turn, "stt_final", 10, source="server")
+    observe(ledger, turn, "playback_end", 30)
+    if start is not None:
+        observe(ledger, turn, "playback_start", start)
+        assert ledger.current(turn.satellite) == turn
+        observe(ledger, turn, "playback_start", 40)
+    assert ledger.current(turn.satellite) == turn
+
+    now = 120.0
+    assert ledger.current(turn.satellite) is None
+    assert record.closed_by == "turn_limit"
+
+
+@pytest.mark.parametrize(
+    "order",
+    list(permutations((2, 8, 20, 30))),
+    ids=lambda order: "-".join(map(str, order)),
+)
+async def test_interleaved_early_and_reply_playback_closes_once(ledger, order):
+    now = 0.0
+    ledger.clock = lambda: now
+    turn = ledger.open_voice("satellite-a")
+    assert await ledger.connect(turn)
+    record = ledger.records[turn.turn_id]
+    observe(ledger, turn, "stt_final", 10, source="server")
+
+    pair_received_at = max(order.index(20), order.index(30)) + 1
+    for now, timestamp in enumerate(order, 1):
+        stage = "playback_start" if timestamp in (2, 20) else "playback_end"
+        observe(ledger, turn, stage, timestamp)
+        if now < pair_received_at:
+            assert ledger.current(turn.satellite) == turn
+            assert record.closed is None
+        else:
+            assert ledger.current(turn.satellite) is None
+            assert record.closed == pair_received_at
+            assert record.closed_by == "playback_end"
+
+    now = pair_received_at + 9.999
+    assert ledger.open_voice(turn.satellite).parent_turn_id == turn.turn_id
+
+
+@pytest.mark.parametrize("order", [(2, 8), (8, 2)])
+def test_early_only_playback_does_not_close_in_either_order(ledger, order):
+    turn = ledger.open_voice("satellite-a")
+    observe(ledger, turn, "stt_final", 10, source="server")
+    for timestamp in order:
+        stage = "playback_start" if timestamp == 2 else "playback_end"
+        observe(ledger, turn, stage, timestamp)
+        assert ledger.current(turn.satellite) == turn
+
+
+def test_post_boundary_end_cannot_close_a_later_start(ledger):
+    now = 0.0
+    ledger.clock = lambda: now
+    turn = ledger.open_voice("satellite-a")
+    record = ledger.records[turn.turn_id]
+    observe(ledger, turn, "stt_final", 10, source="server")
+    observe(ledger, turn, "playback_end", 30)
+    observe(ledger, turn, "playback_start", 40)
+    assert ledger.current(turn.satellite) == turn
+    now = 1.0
+    observe(ledger, turn, "playback_end", 50)
+    assert ledger.current(turn.satellite) is None
+    assert record.closed == 1.0
+
+    now = 2.0
+    observe(ledger, turn, "playback_start", 20)
+    assert record.closed == 1.0
+
+
+def test_pending_playback_markers_keep_latest_eight_by_event_time(ledger):
+    turn = ledger.open_voice("satellite-a")
+    record = ledger.records[turn.turn_id]
+    for timestamp in (9, 7, 3, 6, 4, 10, 5, 8, 2, 1):
+        observe(ledger, turn, "playback_start", timestamp)
+        observe(ledger, turn, "playback_end", timestamp + 10)
+
+    assert set(record.playback_starts) == set(range(3, 11))
+    assert set(record.playback_ends) == set(range(13, 21))
+
+
+async def test_announcement_playback_end_can_close_without_stt_or_start(ledger):
+    turn = ledger.open_tts("satellite-a")
+    assert turn.turn_type == "tts_only"
+    assert await ledger.connect(turn)
+    observe(ledger, turn, "playback_end", 10)
+    assert ledger.current(turn.satellite) is None
+    followup = ledger.open_voice(turn.satellite)
+    assert followup.turn_type == "voice"
+    assert followup.parent_turn_id == turn.turn_id
+
+
+async def test_voice_overlap_announcement_followup_and_idle(ledger, reply_playback):
     a = ledger.open_voice("satellite-a")
     b = ledger.open_voice("satellite-b")
     assert UUID(a.turn_id).version == 7
@@ -13,7 +206,8 @@ async def test_voice_overlap_announcement_followup_and_idle(ledger):
     assert ledger.current("satellite-b") == b
     assert ledger.current("satellite-a") == a
     ledger.device_event("satellite-b", b.turn_id, "wake_detected")
-    ledger.device_event("satellite-a", a.turn_id, "playback_end")
+    observe(ledger, a, "stt_final", 10, source="server")
+    reply_playback(ledger, a, "stt_final")
     assert ledger.current("satellite-a") is None
     assert ledger.current("satellite-b") == b
     followup = ledger.open_voice("satellite-a")
@@ -62,7 +256,7 @@ async def test_connect_timeout_and_restart(ledger, client):
 
 
 async def test_maintenance_drops_stale_open_and_retries_current_open(
-    ledger, client, drain_timing_events
+    ledger, client, drain_timing_events, reply_playback
 ):
     client.open_turn.side_effect = [OSError(), None, OSError(), None, None]
     old = ledger.open_voice("satellite-a")
@@ -84,7 +278,8 @@ async def test_maintenance_drops_stale_open_and_retries_current_open(
     assert ledger.failures["stale_turn_open"] == 1
     assert ledger.turn_opens_dropped == 1
     client.event.assert_not_awaited()
-    ledger.device_event("satellite-a", current.turn_id, "playback_end")
+    observe(ledger, current, "stt_final", 10, source="server")
+    reply_playback(ledger, current, "stt_final")
     assert ledger.open_voice("satellite-a").parent_turn_id == current.turn_id
 
 
@@ -108,7 +303,7 @@ async def test_connection_deadline(ledger, client, monkeypatch):
     assert deadlines == [10]
 
 
-async def test_ten_thousand_turn_cache_is_bounded(client):
+async def test_ten_thousand_turn_cache_is_bounded(client, reply_playback):
     import asyncio
 
     from custom_components.assist_live.ledger import TurnLedger
@@ -120,7 +315,8 @@ async def test_ten_thousand_turn_cache_is_bounded(client):
             await asyncio.sleep(0)
         turn = ledger.open_voice("satellite-a")
         assert await ledger.connect(turn)
-        ledger.device_event("satellite-a", turn.turn_id, "playback_end")
+        observe(ledger, turn, "stt_final", 10, source="server")
+        reply_playback(ledger, turn, "stt_final")
         now[0] += 0.0001
     ledger.prune()
     assert len(ledger.records) <= 128
@@ -135,14 +331,15 @@ async def test_ten_thousand_turn_cache_is_bounded(client):
     assert not ledger._pending
 
 
-async def test_closed_record_retention_covers_parent_window(client):
+async def test_closed_record_retention_covers_parent_window(client, reply_playback):
     from custom_components.assist_live.ledger import TurnLedger
 
     now = [0.0]
     ledger = TurnLedger(client, clock=lambda: now[0])
     first = ledger.open_voice("satellite-a")
     assert await ledger.connect(first)
-    ledger.device_event("satellite-a", first.turn_id, "playback_end")
+    observe(ledger, first, "stt_final", 10, source="server")
+    reply_playback(ledger, first, "stt_final")
     now[0] = 9.999
     ledger.prune()
     assert first.turn_id in ledger.records
@@ -152,13 +349,15 @@ async def test_closed_record_retention_covers_parent_window(client):
     assert first.turn_id not in ledger.records
 
 
-async def test_cache_pressure_preserves_other_satellite_parent(ledger):
+async def test_cache_pressure_preserves_other_satellite_parent(ledger, reply_playback):
     first = ledger.open_voice("satellite-b")
     assert await ledger.connect(first)
-    ledger.device_event("satellite-b", first.turn_id, "playback_end")
+    observe(ledger, first, "stt_final", 10, source="server")
+    reply_playback(ledger, first, "stt_final")
     for _ in range(1000):
         turn = ledger.open_voice("satellite-a")
-        ledger.device_event("satellite-a", turn.turn_id, "playback_end")
+        observe(ledger, turn, "stt_final", 10, source="server")
+        reply_playback(ledger, turn, "stt_final")
     assert len(ledger.records) <= 128
     assert ledger.open_voice("satellite-b").parent_turn_id == first.turn_id
 

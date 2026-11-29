@@ -67,6 +67,25 @@ def ledger(client):
 
 
 @pytest.fixture
+def reply_playback():
+    def play(ledger, turn, boundary_stage):
+        boundary = ledger.records[turn.turn_id].timings[boundary_stage]["t_utc_ns"]
+        for offset, stage in enumerate(("playback_start", "playback_end"), 1):
+            ledger.observe(
+                {
+                    "turn_id": turn.turn_id,
+                    "satellite": turn.satellite,
+                    "stage": stage,
+                    "source": "device",
+                    "t_utc_ns": boundary + offset,
+                    "quality": "proxy",
+                }
+            )
+
+    return play
+
+
+@pytest.fixture
 def drain_timing_events():
     async def drain(ledger):
         async with asyncio.timeout(1):

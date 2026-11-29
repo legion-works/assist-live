@@ -20,6 +20,7 @@ from .const import (
 from .server_auth import ServerAuth
 
 _LOGGER = logging.getLogger(__name__)
+_PLAYBACK_MARKER_LIMIT = 8
 
 type FallbackReason = Literal[
     "fallback_unavailable",
@@ -78,6 +79,19 @@ class Record:
     open_failure: FallbackReason = "open_error"
     open_error_class: str = "None"
     last_activity: float | None = None
+    reply_boundary_utc_ns: int | None = None
+    playback_starts: dict[int, float] = field(default_factory=dict)
+    playback_ends: dict[int, float] = field(default_factory=dict)
+
+    def note_reply_boundary(self, stage: str, t_utc_ns: int) -> None:
+        if stage in {"stt_final", "stt_final_received"} or (
+            stage.startswith("tts_") and stage != "tts_failed"
+        ):
+            if (
+                self.reply_boundary_utc_ns is None
+                or t_utc_ns < self.reply_boundary_utc_ns
+            ):
+                self.reply_boundary_utc_ns = t_utc_ns
 
 
 @dataclass
@@ -216,12 +230,14 @@ class TurnLedger:
             self._close(record, "turn_limit")
         return None
 
-    def _close(self, record: Record, stage: str) -> None:
+    def _close(
+        self, record: Record, stage: str, *, closed_at: float | None = None
+    ) -> None:
         record.status = "complete" if stage == "playback_end" else "incomplete"
         record.closed_by = stage
-        record.closed = (
-            record.last_activity if record.last_activity is not None else record.opened
-        )
+        if closed_at is None:
+            closed_at = record.last_activity
+        record.closed = record.opened if closed_at is None else closed_at
         self._active.pop(record.turn.satellite, None)
         self._previous[record.turn.satellite] = record
         self.prune()
@@ -450,7 +466,12 @@ class TurnLedger:
                     placeholder.update(provider=provider, destination=mode)
                 else:
                     self.used(record.turn.turn_id, part, provider, mode)
-        self.device_event(event["satellite"], event.get("turn_id"), stage)
+        self.device_event(
+            event["satellite"],
+            event.get("turn_id"),
+            stage,
+            t_utc_ns=event.get("t_utc_ns"),
+        )
         self.changed()
 
     def open_voice(self, satellite: str) -> TurnOpen:
@@ -534,6 +555,7 @@ class TurnLedger:
             self.changed()
             return
         self._queue_event(event)
+        record.note_reply_boundary(stage, event.t_utc_ns)
         timing = {
             "t_utc_ns": self._pending[-1].t_utc_ns,
             "quality": self._pending[-1].quality,
@@ -566,15 +588,49 @@ class TurnLedger:
                 )
             )
 
-    def device_event(self, satellite: str, turn_id: str | None, stage: str) -> None:
+    def device_event(
+        self,
+        satellite: str,
+        turn_id: str | None,
+        stage: str,
+        *,
+        t_utc_ns: int | None = None,
+    ) -> None:
         turn = self.current(satellite)
         if turn is None or turn.turn_id != turn_id:
             return
-        self.records[turn.turn_id].stages.add(stage)
-        self.records[turn.turn_id].last_activity = self.clock()
-        if stage == "playback_end":
-            # docs/design.md: use monotonic receipt time, not the device clock.
-            self._close(self.records[turn.turn_id], "playback_end")
+        record = self.records[turn.turn_id]
+        record.stages.add(stage)
+        received_at = self.clock()
+        record.last_activity = received_at
+        if t_utc_ns is not None:
+            record.note_reply_boundary(stage, t_utc_ns)
+        if turn.turn_type == "tts_only":
+            if stage == "playback_end":
+                self._close(record, "playback_end")
+            return
+        if t_utc_ns is None or stage not in {"playback_start", "playback_end"}:
+            return
+        markers = (
+            record.playback_starts
+            if stage == "playback_start"
+            else record.playback_ends
+        )
+        markers.setdefault(t_utc_ns, received_at)
+        if len(markers) > _PLAYBACK_MARKER_LIMIT:
+            del markers[min(markers)]
+
+        boundary = record.reply_boundary_utc_ns
+        if boundary is None:
+            return
+        start = min((t for t in record.playback_starts if t > boundary), default=None)
+        if start is None:
+            return
+        end = min((t for t in record.playback_ends if t >= start), default=None)
+        if end is not None:
+            # The parent window cannot start until the ledger has both markers.
+            closed_at = max(record.playback_starts[start], record.playback_ends[end])
+            self._close(record, "playback_end", closed_at=closed_at)
 
     async def connect(self, turn: TurnOpen) -> bool:
         record = self.records.get(turn.turn_id)

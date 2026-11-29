@@ -596,13 +596,19 @@ Reports give the quality of playback markers.
   STT gives an empty result. TTS stops with `HomeAssistantError` and no playback.
   The integration writes a debug line without turn data.
 - A voice turn uses the previous turn as its parent only if the server opened that turn and it closed with `playback_end`.
-  The new turn must open less than 10 s after that event. At 10 s, it has no parent.
-  The integration measures this interval from monotonic receipt time, not device time.
-  The time to receive the event can change the interval relative to device time.
+  The new turn must open less than 10 s after the ledger receives the last marker necessary to close the previous turn.
+  At 10 s, it has no parent. The ledger measures this interval with its monotonic clock, not device time.
   An answer to `ask_question` uses its `tts_only` parent with the same rule.
 - A superseded turn, a turn closed by the 120 s limit, and a turn from before HA restart cannot be parents.
   An administrative close keeps the time of the turn's last event, not the open time of the next turn.
-- A turn closes at `playback_end` or after 120 s, not merely when the satellite reports `idle`.
+- A `voice` turn closes when it has a `playback_start` and `playback_end` for that turn.
+  The ledger uses the earliest timestamp of `stt_final`, `stt_final_received`, or a TTS event other than `tts_failed`.
+  The playback start time must be after that timestamp.
+  The end time must be at or after the start time. The ledger can receive the end before the start.
+  The ledger keeps the eight newest start timestamps and the eight newest end timestamps of an open voice turn.
+  Without this start, the end does not close the turn. The turn has a 120 s limit from the time it opens.
+- A `tts_only` turn, such as an announcement, can close on `playback_end` alone.
+  The satellite state `idle` does not close a turn.
 - Device events wait for a turn of the same satellite for 5 s, then become `unmatched`.
 - HA restart does not keep open turns. Their records stay not completed.
 

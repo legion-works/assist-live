@@ -26,7 +26,9 @@ from test_tts_stream import capable
 from test_tts_voices import health
 
 
-async def test_refused_recovery_open_cannot_connect_or_become_parent(client, ledger):
+async def test_refused_recovery_open_cannot_connect_or_become_parent(
+    client, ledger, reply_playback
+):
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def refused(turn):
@@ -49,7 +51,8 @@ async def test_refused_recovery_open_cannot_connect_or_become_parent(client, led
         assert not await ledger.connect(turn)
         client.open_turn.assert_awaited_once()
         assert ledger.records[turn.turn_id].open_failure == "open_refused"
-        ledger.device_event("satellite-a", turn.turn_id, "playback_end")
+        reply_playback(ledger, turn, "tts_first_text")
+        assert ledger.current("satellite-a") is None
         assert ledger.open_voice("satellite-a").parent_turn_id is None
     finally:
         release.set()

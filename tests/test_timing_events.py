@@ -168,7 +168,7 @@ async def test_restart_marker_request_expires_at_two_seconds(
 
 
 async def test_failed_batch_retries_only_after_new_healthy_maintenance(
-    hass, client, monkeypatch
+    hass, client, monkeypatch, reply_playback
 ):
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -209,7 +209,7 @@ async def test_failed_batch_retries_only_after_new_healthy_maintenance(
             await runtime._maintenance(None)
             await clock.move(0)
             assert attempts == ["fallback_used"]
-            ledger.device_event("satellite-a", turn.turn_id, "playback_end")
+            reply_playback(ledger, turn, "stt_final")
             now[0] = 116
             ledger.prune()
             assert turn.turn_id not in ledger.records

@@ -5159,3 +5159,7 @@ The selected test files gave 1021 satisfactory results and the same TTS skip. Th
 ## Ordinal and virtual matrix checks
 
 The two test files gave 82 satisfactory results. The tests make sure that ordinal words stay as words. They also make sure that an unavailable announcement does not hide a timer failure. The tests use no live devices.
+
+## Voice reply playback
+
+The ledger keeps playback events from before the reply but does not use them to close a voice turn. The tests checked that the reply keeps the voice turn ID and that an end without a start does not close it. A playback end alone can close an announcement. The selected tests gave 267 satisfactory results.

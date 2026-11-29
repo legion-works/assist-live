@@ -430,7 +430,9 @@ async def test_connect_during_late_open_does_not_open_same_turn_twice(client, le
         await ledger.stop_events()
 
 
-async def test_late_open_precedes_events_and_keeps_initial_time(client, ledger):
+async def test_late_open_precedes_events_and_keeps_initial_time(
+    client, ledger, reply_playback
+):
     with patch(
         "custom_components.assist_live.ledger.time.time_ns", return_value=123456789
     ):
@@ -438,7 +440,7 @@ async def test_late_open_precedes_events_and_keeps_initial_time(client, ledger):
     client.open_turn.side_effect = OSError()
     assert not await ledger.connect(turn)
     ledger.mark(turn.turn_id, "stt_final")
-    ledger.device_event("satellite-a", turn.turn_id, "playback_end")
+    reply_playback(ledger, turn, "stt_final")
     ledger.clock = lambda: ledger.records[turn.turn_id].opened + 200
     ledger.prune()
     assert len(ledger._pending) == 1, "outage pruning lost the turn events"

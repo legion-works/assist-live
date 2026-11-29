@@ -13,7 +13,7 @@ from test_tts_forward import text
 from custom_components.assist_live.ledger import TurnLedger
 
 
-async def test_fallback_chain_recovers_without_absent_parent(client):
+async def test_fallback_chain_recovers_without_absent_parent(client, reply_playback):
     now = [0.0]
     ledger = TurnLedger(client, clock=lambda: now[0])
     forward = entity(client, ledger, Fallback())
@@ -35,7 +35,8 @@ async def test_fallback_chain_recovers_without_absent_parent(client):
         )
         assert result.text == "test command"
         fallback_turn = ledger.current("satellite-a")
-        ledger.device_event("satellite-a", fallback_turn.turn_id, "playback_end")
+        reply_playback(ledger, fallback_turn, "stt_final")
+        assert ledger.current("satellite-a") is None
         now[0] += 0.1
         client.health_capabilities.return_value = HealthCapabilities(True, True, True)
         result = await forward.async_process_audio_stream(
@@ -49,7 +50,9 @@ async def test_fallback_chain_recovers_without_absent_parent(client):
 
 @pytest.mark.parametrize("gap,parent", [(9.9, True), (10.0, False), (10.1, False)])
 @pytest.mark.parametrize("kind", ["voice", "tts_only"])
-async def test_parent_requires_recent_server_playback_end(client, gap, parent, kind):
+async def test_parent_requires_recent_server_playback_end(
+    client, gap, parent, kind, reply_playback
+):
     now = [0.0]
     ledger = TurnLedger(client, clock=lambda: now[0])
     turn = (
@@ -59,7 +62,11 @@ async def test_parent_requires_recent_server_playback_end(client, gap, parent, k
     )
     assert await ledger.connect(turn)
     now[0] = 1.0
-    ledger.device_event("satellite-a", turn.turn_id, "playback_end")
+    if kind == "voice":
+        ledger.mark(turn.turn_id, "stt_final_received")
+        reply_playback(ledger, turn, "stt_final_received")
+    else:
+        ledger.device_event("satellite-a", turn.turn_id, "playback_end")
     now[0] += gap
     answer = ledger.open_voice("satellite-a")
     assert answer.parent_turn_id == (turn.turn_id if parent else None)

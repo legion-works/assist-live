@@ -1004,16 +1004,26 @@ async def test_runtime_subscribes_each_key_before_first_turn(hass, client):
         )
         a = runtime.ledger.open_voice("satellite-a")
         b = runtime.ledger.open_voice("satellite-b")
-        await queues["satellite-a"].put(
-            {
-                "event_id": 1,
-                "event": {
-                    "satellite": "satellite-a",
-                    "turn_id": a.turn_id,
-                    "stage": "playback_end",
-                },
-            }
-        )
+        for index, (stage, source) in enumerate(
+            [
+                ("stt_final", "server"),
+                ("playback_start", "device"),
+                ("playback_end", "device"),
+            ],
+            1,
+        ):
+            await queues["satellite-a"].put(
+                {
+                    "event_id": index,
+                    "event": {
+                        "satellite": "satellite-a",
+                        "turn_id": a.turn_id,
+                        "stage": stage,
+                        "source": source,
+                        "t_utc_ns": index,
+                    },
+                }
+            )
         await queues["satellite-a"].join()
         assert runtime.ledger.current("satellite-a") is None
         assert runtime.ledger.current("satellite-b") == b

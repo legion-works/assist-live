@@ -300,9 +300,11 @@ async def test_empty_name_is_received_but_not_a_destination(wire, preexisting_is
     assert wire.runtime.ledger.speaker_missing == 0
 
 
-async def test_turn_end_does_not_cancel_pending_result(wire):
+async def test_turn_end_does_not_cancel_pending_result(wire, reply_playback):
     turn_id = await wire.start()
-    wire.runtime.ledger.device_event("satellite-a", turn_id, "playback_end")
+    ledger = wire.runtime.ledger
+    reply_playback(ledger, ledger.records[turn_id].turn, "stt_final_received")
+    assert ledger.current("satellite-a") is None
     await wire.advance(1)
     assert turn_id in wire.runtime.ledger.speaker_reads
     await wire.result(turn_id)
@@ -310,9 +312,10 @@ async def test_turn_end_does_not_cancel_pending_result(wire):
     assert wire.runtime.ledger.records[turn_id].speaker["name"] == "synthetic-speaker"
 
 
-async def test_evicted_turn_still_applies_policy_and_fires_event(wire):
+async def test_evicted_turn_still_applies_policy_and_fires_event(wire, reply_playback):
     turn_id = await wire.start()
-    wire.runtime.ledger.device_event("satellite-a", turn_id, "playback_end")
+    ledger = wire.runtime.ledger
+    reply_playback(ledger, ledger.records[turn_id].turn, "stt_final_received")
     await wire.advance(10.1)
     wire.runtime.ledger.prune()
     assert turn_id not in wire.runtime.ledger.records
