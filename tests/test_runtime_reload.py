@@ -584,6 +584,124 @@ async def test_satellite_state_updates_only_its_own_turn(runtime_entry):
     assert "satellite_state" not in runtime.ledger.latest["satellite-a"].stages
 
 
+async def test_scheme_change_does_not_resume_scoped_state(runtime_entry, client):
+    hass, entry, _, _ = runtime_entry
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            "url": "http://server.example:8443/prefix",
+            "endpoint_generation": 1,
+            "endpoint_storage": True,
+        },
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    runtime = entry.runtime_data
+    turn = runtime.ledger.open_voice("satellite-a")
+    runtime.cursors[turn.satellite] = 42
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    saved = await runtime.store.async_load()
+    assert saved["cursors"] == {turn.satellite: 42}
+    assert saved["turns"] == [{"satellite": turn.satellite, "turn_id": turn.turn_id}]
+
+    subscriptions = {}
+
+    async def events(satellite, *, after_event_id):
+        subscriptions[satellite] = after_event_id
+        await asyncio.Event().wait()
+        yield
+
+    client.events = events
+    client.event.reset_mock()
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            "url": "https://server.example:8443/prefix",
+            "endpoint_generation": 2,
+        },
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert subscriptions == {"satellite-a": 0, "satellite-b": 0}
+    assert entry.runtime_data.cursors == {}
+    client.event.assert_not_awaited()
+
+
+async def test_stale_generation_runtime_cannot_save(runtime_entry):
+    hass, entry, _, _ = runtime_entry
+    runtime = entry.runtime_data
+    await runtime._save(cursor=("satellite-a", 42))
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "endpoint_generation": 2}
+    )
+    await runtime._save(cursor=("satellite-a", 99))
+
+    assert (await runtime.store.async_load())["cursors"] == {"satellite-a": 42}
+
+
+async def test_mismatched_unsaved_state_does_not_shadow_disk(runtime_entry):
+    from custom_components.assist_live.endpoint import endpoint_id
+    from custom_components.assist_live.turn_storage import turn_store
+
+    hass, entry, _, _ = runtime_entry
+    prior = entry.runtime_data
+    prior.cursors["satellite-a"] = 42
+    with patch.object(prior.store, "async_save", side_effect=WriteError("test")):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    url = "https://other.example"
+    await turn_store(hass, entry.entry_id, scoped=True).async_save(
+        {
+            "version": 1,
+            "endpoint_id": endpoint_id(url),
+            "endpoint_generation": 1,
+            "turns": [],
+            "cursors": {"satellite-a": 51},
+        }
+    )
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            "url": url,
+            "endpoint_generation": 1,
+            "endpoint_storage": True,
+        },
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.runtime_data.cursors == {"satellite-a": 51}
+
+
+async def test_scoped_runtime_uses_legacy_metadata_only(runtime_entry):
+    from custom_components.assist_live.turn_storage import turn_store
+
+    hass, entry, _, _ = runtime_entry
+    satellite = "satellite-a"
+    prior = entry.runtime_data
+    prior.cursors[satellite] = 84
+    prior.fallback_metadata["stt"] = {
+        "entity_id": entry.data["fallback_stt"],
+        "languages": ["fr"],
+    }
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    legacy = await prior.store.async_load()
+    scoped = {**legacy, "cursors": {satellite: 42}, "endpoint_generation": 1}
+    del scoped["fallback_metadata"]
+    await turn_store(hass, entry.entry_id, scoped=True).async_save(scoped)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, "endpoint_generation": 1, "endpoint_storage": True},
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.runtime_data.cursors == {satellite: 42}
+    assert entry.runtime_data.fallback_metadata["stt"]["languages"] == ["fr"]
+
+
 async def test_cancelled_store_write_finishes_before_next_save(runtime_entry):
     _, entry, _, _ = runtime_entry
     runtime = entry.runtime_data
@@ -630,6 +748,99 @@ async def test_cancelled_store_write_finishes_before_next_save(runtime_entry):
 
     assert saving.cancelled()
     assert (await runtime.store.async_load())["cursors"] == {"satellite-a": 43}
+
+
+async def test_turn_store_lock_does_not_block_another_entry(hass):
+    from custom_components.assist_live.turn_storage import turn_store_lock
+
+    first = MockConfigEntry(domain="assist_live")
+    second = MockConfigEntry(domain="assist_live")
+    async with turn_store_lock(hass, first.entry_id):
+        assert turn_store_lock(hass, first.entry_id).locked()
+        assert not turn_store_lock(hass, second.entry_id).locked()
+
+
+@pytest.mark.parametrize(
+    ("generation", "legacy_generation", "next_generation"),
+    [(True, True, 1), (-1, -1, 1), (4, 2, 5)],
+    ids=["boolean", "negative", "already_marked"],
+)
+async def test_reconfigure_preserves_legacy_snapshot_and_advances_valid_generation(
+    runtime_entry, generation, legacy_generation, next_generation
+):
+    from custom_components.assist_live.turn_storage import turn_store
+
+    hass, entry, _, _ = runtime_entry
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "endpoint_generation": generation}
+    )
+    snapshot = {
+        "version": 1,
+        "turns": [],
+        "cursors": {"satellite-a": 42},
+        "endpoint_generation": legacy_generation,
+    }
+    legacy = turn_store(hass, entry.entry_id)
+    await legacy.async_save(snapshot)
+    await turn_store(hass, entry.entry_id, scoped=True).async_save(snapshot)
+
+    validator = AsyncMock()
+    validator.bindings.return_value = [
+        {"satellite": satellite} for satellite in entry.data["satellites"].values()
+    ]
+    with (
+        patch(
+            "custom_components.assist_live.config_flow.AssistLiveClient",
+            return_value=validator,
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
+        flows = hass.config_entries.flow
+        form = await flows.async_init(
+            "assist_live",
+            context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+        )
+        result = await flows.async_configure(
+            form["flow_id"], {"url": "https://other.example"}
+        )
+
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["endpoint_generation"] == next_generation
+    assert await legacy.async_load() == snapshot
+
+
+async def test_reconfigure_rejects_concurrent_url_change(runtime_entry):
+    hass, entry, _, _ = runtime_entry
+    newer_url = "https://second.example"
+    validator = AsyncMock()
+
+    async def bindings():
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "url": newer_url}
+        )
+        return [{"satellite": key} for key in entry.data["satellites"].values()]
+
+    validator.bindings.side_effect = bindings
+    with (
+        patch(
+            "custom_components.assist_live.config_flow.AssistLiveClient",
+            return_value=validator,
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        flows = hass.config_entries.flow
+        form = await flows.async_init(
+            "assist_live",
+            context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+        )
+        result = await flows.async_configure(
+            form["flow_id"], {"url": "https://third.example"}
+        )
+
+    assert result.get("errors") == {"base": "server_changed"}
+    assert entry.data["url"] == newer_url
+    reload.assert_not_called()
 
 
 @pytest.mark.parametrize("state", [STATE_UNAVAILABLE, STATE_UNKNOWN])

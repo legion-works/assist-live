@@ -44,6 +44,26 @@ def test_shared_pipeline_and_unavailable_server(hass):
     assert registry.async_get_issue("assist_live", "entry_shared_pipeline") is None
 
 
+async def test_setup_removes_legacy_tts_issue_with_multiline_voice(hass):
+    from custom_components.assist_live import async_setup
+
+    issue_id = "satellite-a_tts_unknown_tts_voice_old\nvoice"
+    ir.async_create_issue(
+        hass,
+        "assist_live",
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="unknown_tts_voice",
+    )
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue("assist_live", issue_id) is not None
+
+    assert await async_setup(hass, {})
+
+    assert registry.async_get_issue("assist_live", issue_id) is None
+
+
 @pytest.mark.parametrize("starts_healthy", [True, False])
 async def test_health_logs_once_per_outage_and_recovery(
     hass, client, caplog, starts_healthy

@@ -5186,3 +5186,8 @@ Ruff, mypy, and the Git whitespace check gave satisfactory results.
 The review tests show that the integration logs after the store lock is free and does not log a different entry's save for this turn.
 The first server audio time shows when the integration gets audio, not when HA reads it.
 The updated tests gave 250 satisfactory results on HA 2026.10.4 and 251 on HA 2026.11.3.
+
+## Integration mutation checks
+
+Each of the 16 test-only faults gave one unsatisfactory test result. The tests include reply playback, stored turn state, reconfiguration, diagnostics, and repair cleanup.
+The four test files gave 138 satisfactory results on HA 2026.10.4 and 138 on HA 2026.11.3. The integration code did not change.

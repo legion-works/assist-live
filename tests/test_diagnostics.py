@@ -950,3 +950,66 @@ async def test_diagnostic_turn_ids_match_latency_sensor_correlation_ids(hass, cl
             == (sensor.extra_state_attributes["turn_id"])
             == turn.turn_id
         )
+
+
+@pytest.mark.parametrize("binding", ["own", "foreign", "removed"])
+async def test_diagnostics_only_links_devices_of_configured_own_sensors(
+    hass, client, binding
+):
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.assist_live import Runtime
+    from custom_components.assist_live.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    entry = unloaded_entry()
+    entry.add_to_hass(hass)
+    owner = entry
+    if binding == "foreign":
+        owner = unloaded_entry()
+        owner.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=owner.entry_id,
+        identifiers={("assist_live", "synthetic-device")},
+    )
+    er.async_get(hass).async_get_or_create(
+        "sensor",
+        "assist_live",
+        "satellite-a_last_turn_latency",
+        config_entry=owner,
+        device_id=device.id,
+    )
+    runtime = entry.runtime_data = Runtime(hass, entry, client)
+    turn = runtime.ledger.open_voice("satellite-a")
+    if binding == "removed":
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "satellites": {}}
+        )
+        runtime.hints.status.clear()
+
+    (row,) = (await async_get_config_entry_diagnostics(hass, entry))["turns"]
+    assert row["turn_id"] == turn.turn_id
+    assert row["satellite"] == (None if binding == "removed" else "satellite 1")
+    assert row["satellite_device_id"] == (device.id if binding == "own" else None)
+
+
+async def test_diagnostics_ignores_hint_rows_for_removed_satellites(hass, client):
+    from custom_components.assist_live import Runtime
+    from custom_components.assist_live.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    entry = MockConfigEntry(
+        domain="assist_live",
+        data={"satellites": {"device-a": "satellite-a", "device-b": "satellite-b"}},
+    )
+    entry.add_to_hass(hass)
+    entry.runtime_data = Runtime(hass, entry, client)
+    hass.config_entries.async_update_entry(
+        entry, data={"satellites": {"device-a": "satellite-a"}}
+    )
+
+    result = await async_get_config_entry_diagnostics(hass, entry)
+    assert result["stt_hints"] == {"satellite 1": {"count": 0}}

@@ -214,6 +214,35 @@ def test_early_only_playback_does_not_close_in_either_order(ledger, order):
         assert ledger.current(turn.satellite) == turn
 
 
+def test_tts_failure_is_not_reply_boundary(ledger):
+    ledger.clock = lambda: 0.0
+    turn = ledger.open_voice("satellite-a")
+    observe(ledger, turn, "tts_failed", 10, source="server")
+    observe(ledger, turn, "playback_start", 20)
+    observe(ledger, turn, "playback_end", 30)
+    assert ledger.current(turn.satellite) == turn
+
+
+def test_playback_start_tied_with_reply_boundary_does_not_close(ledger):
+    ledger.clock = lambda: 0.0
+    turn = ledger.open_voice("satellite-a")
+    observe(ledger, turn, "stt_final", 10, source="server")
+    observe(ledger, turn, "playback_start", 10)
+    observe(ledger, turn, "playback_end", 30)
+    assert ledger.current(turn.satellite) == turn
+
+
+async def test_playback_end_tied_with_start_closes(ledger):
+    ledger.clock = lambda: 0.0
+    turn = ledger.open_voice("satellite-a")
+    assert await ledger.connect(turn)
+    observe(ledger, turn, "stt_final", 10, source="server")
+    observe(ledger, turn, "playback_start", 20)
+    observe(ledger, turn, "playback_end", 20)
+    assert ledger.current(turn.satellite) is None
+    assert ledger.open_voice(turn.satellite).parent_turn_id == turn.turn_id
+
+
 def test_post_boundary_end_cannot_close_a_later_start(ledger):
     now = 0.0
     ledger.clock = lambda: now
