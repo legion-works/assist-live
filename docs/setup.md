@@ -8,9 +8,9 @@ Do not use it for safety-critical controls.
 Before you install the integration, make sure that you have these items:
 
 - HA 2026.10.1 or a subsequent version.
-- An assist-live server, its URL, and an integration token. The server is in the `assist-live-server` repository.
-- A standard HA STT entity and a standard TTS entity for fallback.
-- For each satellite, an HA device with an `assist_satellite` entity and an HA Assist pipeline control.
+- An assist-live server, its URL, and an integration token. See [Install with Docker Compose](https://github.com/legion-works/assist-live-server#install-with-docker-compose).
+- A fallback STT engine and a fallback TTS engine in HA. A new HA installation has no STT engine. For local fallbacks, use [Wyoming Whisper with `faster-whisper`](https://github.com/home-assistant/addons/blob/master/whisper/DOCS.md#option-stt_library) for STT and [Wyoming Piper](https://github.com/home-assistant/addons/blob/master/piper/DOCS.md#installation) for TTS. Follow the [HA installation steps](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/#installing-a-local-assist-pipeline).
+- One or more Assist satellites, for example a Voice PE. Make sure that the same HA device has an `assist_satellite` entity and a compatible [pipeline selector](#devices). Without a compatible device, setup stops at `Satellite binding`. This also applies if you only want STT or TTS.
 
 Select the [release ZIP](#first-release-manual-install) or [HACS](#install-with-hacs). For development, you can also install from a source checkout:
 
@@ -20,21 +20,22 @@ Select the [release ZIP](#first-release-manual-install) or [HACS](#install-with-
 
 ### First release: manual install
 
-1. On [GitHub Releases](https://github.com/legion-works/assist-live/releases), select the release tag for the version you want to install. Download its `assist-live.zip` asset. Do not use the automatic source ZIP.
-2. Unzip the file into a temporary folder. Make sure that the `version` in `custom_components/assist_live/manifest.json` is the release version.
-3. In your HA configuration folder, make a `custom_components/` folder if necessary. Copy the `assist_live/` folder from the ZIP into it.
-4. Restart HA. In **Settings > Devices & services > Add integration**, select **assist-live**. Do the steps in [Server and standard engines](#server-and-standard-engines).
+1. On [GitHub Releases](https://github.com/legion-works/assist-live/releases), select the release tag for the version you want to install. Download `assist-live.zip` and `assist-live.zip.sha256` to the same folder. Do not use the automatic source ZIP.
+2. In the download folder, run `sha256sum -c assist-live.zip.sha256`. If the command does not report `assist-live.zip: OK`, do not unzip the file.
+3. Unzip `assist-live.zip` into a temporary folder. Make sure that the `version` in `custom_components/assist_live/manifest.json` is the release version.
+4. In your HA configuration folder, make a `custom_components/` folder if necessary. Copy the `assist_live/` folder from the ZIP into it.
+5. Restart HA. Do the steps in [Server and standard engines](#server-and-standard-engines).
 
 ### Install with HACS
 
 1. In HACS, open the menu and select **Custom repositories**. Add `https://github.com/legion-works/assist-live` with type **Integration**.
 2. Open **assist-live**. In the download dialog, select `v0.1.0-alpha.1` in **Need a different version?**. Show pre-releases if your version of HACS has this option. If HACS does not show this tag, use the release ZIP. Do not select the default branch.
-3. Restart HA. In **Settings > Devices & services > Add integration**, select **assist-live**. Do the steps in [Server and standard engines](#server-and-standard-engines).
+3. Restart HA. Do the steps in [Server and standard engines](#server-and-standard-engines).
 
 ### First release: upgrade and rollback
 
 1. Before an upgrade, make a HA backup. Keep the ZIP for the installed version.
-2. Download and unzip the file from the new release tag. Check the version in its manifest as for a new install.
+2. Use steps 1 to 3 of the [manual install](#first-release-manual-install) for the new release tag.
 3. Stop HA. Remove the complete `custom_components/assist_live/` folder. Copy the `assist_live/` folder from the new ZIP into `custom_components/`.
 4. Start HA. In **Settings > Devices & services**, make sure that your **assist-live** entry loads.
 5. To roll back, stop HA and replace the complete integration folder with the folder from the previous ZIP. If the upgrade changed the HA configuration, use the backup from before the upgrade. Start HA and check the entry again.
@@ -56,16 +57,16 @@ See the [wake sound trade-off](https://github.com/legion-works/assist-live-espho
 
 ## Server and standard engines
 
-1. Configure a standard HA STT entity and TTS entity.
-2. Provision one anonymous server key for each satellite device.
-3. Give the integration token access to those keys.
-4. Open **Settings > Devices & services > Add integration** and select **assist-live**. Record the server URL and integration token.
-5. Select the standard fallback engines. An assist-live engine cannot be a fallback.
-6. For each device, select its provisioned key and its HA Assist pipeline control. Setup refuses other controls, such as VAD sensitivity and wake word.
+1. Follow [Install with Docker Compose](https://github.com/legion-works/assist-live-server#install-with-docker-compose) to provision a satellite key and get its integration token. The provision command gives the token access to that key.
+2. Wait for `docker compose ps` to show the server as `healthy`. See the [server health step](https://github.com/legion-works/assist-live-server#install-with-docker-compose).
+3. Open **Settings > Devices & services > Add integration** and select **assist-live**. On the first screen, supply the server URL and integration token. Select the two fallback engines. An assist-live engine cannot be a fallback.
+4. At `Satellite binding`, select the **Satellite device** and its **Satellite pipeline selector**. In **Provisioned satellite key**, select the same key as `SATELLITE_KEY` in the server provision command (for example, `kitchen`). Setup refuses other controls, such as VAD sensitivity and wake word.
 
-Use TLS or an isolated network for the server access token.
-HTTP sends the token without encryption. The config flow shows a warning before an HTTP connection.
-The warning lets you continue for an isolated network. It does not refuse HTTP.
+The server Compose example publishes port `8099` on loopback only by default.
+If HA runs on a different host, use an HTTPS URL through a TLS proxy or use HTTP on an isolated network.
+If the HA and server containers share a private Docker network, do not publish the server port. Use `http://server:8099` if `server` is the Compose service name. In the HA container, `localhost` is the HA container, not the server container.
+
+After the first screen, HA shows an HTTP warning if the URL uses HTTP. HTTP sends the access token without encryption.
 An invalid URL has a different error from a connection failure.
 
 Use each device ID and each satellite key only one time across all assist-live entries in one HA instance.
@@ -80,7 +81,7 @@ Each satellite can use one event connection and two audio connections.
 | Field | Purpose | Default |
 |---|---|---|
 | `Server URL` | Set the HTTP or HTTPS address of the assist-live server. | None. Necessary. |
-| `Access token` | Set the integration token from the server. Give it access to the selected satellite keys. | None. Necessary. |
+| `Access token` | Supply the integration token from the server. Use the token for the selected satellite keys. | None. Necessary. |
 | `Fallback STT entity` | Select the standard STT entity to use when the server cannot supply STT. | None. Necessary. |
 | `Fallback TTS entity` | Select the standard TTS entity to use when the server cannot supply TTS. | None. Necessary. |
 | `Show full reply in a persistent notification if TTS fails` | Show the full reply text in an HA notification after a TTS failure. | Off. |
@@ -136,6 +137,9 @@ It does not change an unrelated pipeline or the preferred pipeline.
 
 The TTS entity supplies server voices as HA `Voice` objects.
 The selected pipeline voice goes unchanged to the server.
+The default local server voice is `Lessac (medium)` (`en_US-lessac-medium`).
+
+Piper on the assist-live server does not add a fallback TTS entity to HA.
 Select `fallback_tts_voice` independently in the integration options, or use the fallback engine's default voice.
 Do not select one assist-live pipeline on two satellites.
 A repair issue shows when two configured selectors use the same assist-live pipeline, also across entries.

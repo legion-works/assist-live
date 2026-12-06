@@ -2,12 +2,21 @@
 
 Realtime voice work on the native Home Assistant Assist pipeline.
 
-**First public alpha: `0.1.0-alpha.1`.** Install from the [release ZIP](docs/setup.md#first-release-manual-install) or add the integration as a [HACS custom repository](docs/setup.md#install-with-hacs).
+**First public alpha: `0.1.0-alpha.1`.**
 
 The integration supplies STT, TTS, and latency sensor entities for each satellite.
 It forwards voice through the server and uses standard HA engines for fallback.
 It sends Assist names as STT hints and gives spoken-reply rules to agents that use the Assist API.
 The manifest pins the published PyPI pre-release `assist-live-client==0.1.0a3`. See [setup](docs/setup.md).
+
+## Before installation
+
+- Add one or more Assist satellites to Home Assistant (HA), for example a Voice PE. Make sure that each device has an `assist_satellite` entity and a [pipeline selector](docs/setup.md#devices). Without a compatible device, setup stops at the satellite step. This also applies if you only want STT or TTS.
+- Add a fallback STT engine and a fallback TTS engine to HA. A new HA installation has no STT engine. For local fallbacks, use [Wyoming Whisper with `faster-whisper`](https://github.com/home-assistant/addons/blob/master/whisper/DOCS.md#option-stt_library) for STT and [Wyoming Piper](https://github.com/home-assistant/addons/blob/master/piper/DOCS.md#installation) for TTS. Follow the [HA installation steps](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/#installing-a-local-assist-pipeline).
+- Follow [Install with Docker Compose](https://github.com/legion-works/assist-live-server#install-with-docker-compose) to get an integration token and start the server. Wait for the server to report `healthy` before you add the integration in HA.
+
+Install from the [release ZIP](docs/setup.md#first-release-manual-install) or add the integration as a [HACS custom repository](docs/setup.md#install-with-hacs).
+On the first setup screen, supply the server URL, the integration token, and the two fallback engines.
 
 ## Purpose
 
