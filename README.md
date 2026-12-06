@@ -21,6 +21,11 @@ These are design goals, not compatibility or performance claims.
 - [Problem checks](docs/usage.md#problem-checks)
 - [Privacy](docs/privacy.md)
 
+## Help with recordings
+
+Record short commands in your own voice to help test when Assist ends a turn and which words it recognizes.
+Read the [recording instructions](docs/contributing-recordings.md). Then open a [public recording issue](https://github.com/legion-works/assist-live/issues/new?template=recordings.yml).
+
 ## Development
 
 Use Python `3.14.2` or a subsequent version and `uv`.

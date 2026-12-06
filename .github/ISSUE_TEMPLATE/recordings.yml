@@ -1,0 +1,62 @@
+name: Contribute voice recordings
+description: Share short commands for the Assist test sets.
+title: "[Recordings]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read the [recording instructions](https://github.com/legion-works/assist-live/blob/main/docs/contributing-recordings.md) before you record.
+        Your GitHub account, recordings, and phrase list are public. Your voice can identify you.
+        Do not add other voices, household audio, logs, or personal data.
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Consent for public test data
+      description: Read the [CC0-1.0 terms](https://creativecommons.org/publicdomain/zero/1.0/legalcode.en) before you send the issue.
+      options:
+        - label: I am the speaker in all the recordings.
+          required: true
+        - label: I am 18 or older.
+          required: true
+        - label: I agree that my recordings and phrase list are public in this issue.
+          required: true
+        - label: I apply CC0-1.0 to my recordings and phrase list. The project can keep, use, and publish them as test data.
+          required: true
+        - label: My recordings contain no names, addresses, or other personal data.
+          required: true
+  - type: input
+    id: language_accent
+    attributes:
+      label: Language or accent (optional)
+      description: Give a general description. Do not give your location.
+  - type: input
+    id: device_microphone
+    attributes:
+      label: Device and microphone
+      description: Give the device type and microphone type, not their names or serial numbers.
+      placeholder: Phone with built-in microphone
+    validations:
+      required: true
+  - type: input
+    id: room_type
+    attributes:
+      label: Room type
+      placeholder: Quiet office
+    validations:
+      required: true
+  - type: textarea
+    id: phrase_list
+    attributes:
+      label: Phrase list
+      description: Paste the CSV table from the recording instructions. Write the words you said. Mark each pause with `[pause]`.
+      render: text
+    validations:
+      required: true
+  - type: upload
+    id: recordings_zip
+    attributes:
+      label: ZIP of WAV files
+      description: Attach one ZIP of 16 kHz mono 16-bit PCM WAV files. The file names must agree with the phrase list.
+    validations:
+      required: true
+      accept: .zip

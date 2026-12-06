@@ -6,6 +6,9 @@ Get operator approval for the corpus source before collection or import.
 
 ## Volunteer process
 
+This procedure is for private collection. For public contributions, use the [recording instructions](../contributing-recordings.md).
+Do not request a signature or legal name in a GitHub issue.
+
 1. Tell each volunteer about the recording, test playback, and public redistribution.
 2. Get written consent for recording and redistribution before recording starts.
 3. Use only `CC0-1.0` or `CC-BY-4.0` for the recording.
