@@ -42,5 +42,3 @@
 - Refuse redirects in the test tools that send credentials to the isolated HA instance.
 - Keep the entry loadable when the integration cannot write the turn store as HA stops the entry. The turn state stays in memory until the next good write. An HA restart clears it.
 - Do not open an older pending turn again after a newer turn of the same satellite opened.
-
-No release is available. Version `0.0.0` is a metadata placeholder.

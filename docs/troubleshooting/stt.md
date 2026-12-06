@@ -1,6 +1,5 @@
 # STT fallback
 
-The integration is experimental and has no release.
 Do not use it for safety-critical controls.
 
 ## Server connection

@@ -1,6 +1,5 @@
 # Virtual intent tests
 
-The project is experimental and has no release.
 These tests use an isolated HA 2026.10.3 instance, not household devices.
 They check the text-to-intent path. They do not measure STT precision or device latency.
 

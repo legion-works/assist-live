@@ -1,6 +1,6 @@
 # Configuration
 
-The project is experimental and has no release.
+The integration is an alpha.
 
 ## HA options
 
@@ -248,7 +248,6 @@ Speaker names go to the turn record and `assist_live_speaker` event only.
 They do not change transcript bytes.
 
 The manifest pins the published pre-release `assist-live-client==0.1.0a3` from PyPI.
-The integration itself has no release.
 Before an approved integration release, run:
 
 ```sh

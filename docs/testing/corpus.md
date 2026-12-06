@@ -1,7 +1,5 @@
 # Corpus contract
 
-The project is experimental and has no release.
-
 `labels.jsonl` contains 251 human timer replay rows from Timers and Such v1.0.
 One held-out row has `status=unintelligible`. The held-out set contains one more recording.
 

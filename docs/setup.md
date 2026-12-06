@@ -1,6 +1,6 @@
 # Voice forwarding setup
 
-The integration is experimental and has no release.
+The integration is an alpha.
 Do not use it for safety-critical controls.
 
 ## Installation
@@ -12,7 +12,7 @@ Before you install the integration, make sure that you have these items:
 - A standard HA STT entity and a standard TTS entity for fallback.
 - For each satellite, an HA device with an `assist_satellite` entity and an HA Assist pipeline control.
 
-No release is available. To install the integration from the repository:
+Select the [release ZIP](#first-release-manual-install) or [HACS](#install-with-hacs). For development, you can also install from a source checkout:
 
 1. Copy `custom_components/assist_live/` to the `custom_components/` folder of the HA configuration folder.
 2. Restart HA.
@@ -20,12 +20,16 @@ No release is available. To install the integration from the repository:
 
 ### First release: manual install
 
-Use these instructions when the first release is available.
-
 1. On [GitHub Releases](https://github.com/legion-works/assist-live/releases), select the release tag for the version you want to install. Download its `assist-live.zip` asset. Do not use the automatic source ZIP.
 2. Unzip the file into a temporary folder. Make sure that the `version` in `custom_components/assist_live/manifest.json` is the release version.
 3. In your HA configuration folder, make a `custom_components/` folder if necessary. Copy the `assist_live/` folder from the ZIP into it.
 4. Restart HA. In **Settings > Devices & services > Add integration**, select **assist-live**. Do the steps in [Server and standard engines](#server-and-standard-engines).
+
+### Install with HACS
+
+1. In HACS, open the menu and select **Custom repositories**. Add `https://github.com/legion-works/assist-live` with type **Integration**.
+2. Open **assist-live**. In the download dialog, select `v0.1.0-alpha.1` in **Need a different version?**. Show pre-releases if your version of HACS has this option. If HACS does not show this tag, use the release ZIP. Do not select the default branch.
+3. Restart HA. In **Settings > Devices & services > Add integration**, select **assist-live**. Do the steps in [Server and standard engines](#server-and-standard-engines).
 
 ### First release: upgrade and rollback
 
@@ -48,11 +52,7 @@ The integration cannot use a device without the two entities. A speaker that onl
 Keep **Wake sound** off as in the recommended setup. Use the LED ring as the listening signal.
 If you use the chime, wait for it to end before you speak. More commands can give incorrect transcripts.
 
-The offline tests used audio from one Voice PE.
-Without the chime, the transcript was the same as the command text for 98.0 % of commands.
-With the chime in the audio, the result was 75.5 % when the user spoke about 0.4 s after it ended.
-When the user spoke during the chime, the result was 48–61 %.
-See the [wake sound trade-off](https://github.com/legion-works/assist-live-esphome/blob/main/docs/pre-roll.md) for more test results.
+See the [wake sound trade-off](https://github.com/legion-works/assist-live-esphome/blob/main/docs/pre-roll.md#wake-sound-trade-off) for the device setup and test limits.
 
 ## Server and standard engines
 
@@ -101,7 +101,6 @@ HA cannot tell apart two servers that have the same token and keys.
 
 The manifest pins the published pre-release `assist-live-client==0.1.0a3` from PyPI.
 HA, local tests, and CI install that same client version.
-The integration itself has no release.
 Do not replace the manifest requirement with a local path or Git URL.
 
 The client does not follow redirects for HTTP requests or WebSocket handshakes.

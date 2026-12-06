@@ -4,6 +4,10 @@
     ".": {
       "release-type": "simple",
       "package-name": "assist-live",
+      "initial-version": "0.1.0-alpha.1",
+      "prerelease": true,
+      "include-component-in-tag": false,
+      "include-v-in-tag": true,
       "extra-files": [
         {"type": "json", "path": "custom_components/assist_live/manifest.json", "jsonpath": "$.version"}
       ]

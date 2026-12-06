@@ -2,7 +2,9 @@
 
 Realtime voice work on the native Home Assistant Assist pipeline.
 
-**Experimental. No release is available.** The integration supplies STT, TTS, and latency sensor entities for each satellite.
+**First public alpha: `0.1.0-alpha.1`.** Install from the [release ZIP](docs/setup.md#first-release-manual-install) or add the integration as a [HACS custom repository](docs/setup.md#install-with-hacs).
+
+The integration supplies STT, TTS, and latency sensor entities for each satellite.
 It forwards voice through the server and uses standard HA engines for fallback.
 It sends Assist names as STT hints and gives spoken-reply rules to agents that use the Assist API.
 The manifest pins the published PyPI pre-release `assist-live-client==0.1.0a3`. See [setup](docs/setup.md).
@@ -13,10 +15,18 @@ The design adds turn detection, streamed voice, and timing records to HA Assist.
 The native satellite keeps timers, announcements, mute, and the selected conversation agent.
 These are design goals, not compatibility or performance claims.
 
+## Alpha limits
+
+- The wake sound tests use recordings from one Voice PE in one room. These results do not apply to other devices or rooms.
+- The local Parakeet model transcribes English only. The end-of-turn word rules use English only. See [Known limits](docs/usage.md#known-limits).
+- Keep the Voice PE wake sound off. See the [wake sound trade-off](https://github.com/legion-works/assist-live-esphome/blob/main/docs/pre-roll.md#wake-sound-trade-off).
+
+The project makes no measured claims about latency, pause safety, or accuracy.
+
 ## User documentation
 
 - [Setup and devices](docs/setup.md)
-- [Manual install from a versioned archive (for the first release)](docs/setup.md#first-release-manual-install)
+- [Manual install from the release ZIP](docs/setup.md#first-release-manual-install)
 - [Use cases, entities, and automation examples](docs/usage.md)
 - [Configuration](docs/configuration.md)
 - [Problem checks](docs/usage.md#problem-checks)
@@ -42,7 +52,6 @@ task package-check
 ```
 
 Use an isolated HA test instance, not a live household instance.
-HACS metadata gives the intended package layout, not an available release.
 The server and the HA app belong in the different `assist-live-server` repository.
 
 ## Documentation

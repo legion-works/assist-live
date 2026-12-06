@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 import yaml
+from awesomeversion import AwesomeVersion
 from test_public_tree import git
 
 from tools.check_packaging import check_packaging, valid_client_requirement
@@ -38,6 +39,15 @@ def test_package_boundary():
 
 def test_packaging_accepts_new_package_files(packaged_root):
     (packaged_root / PACKAGE / "new_helper.py").write_text("VALUE = 1\n")
+    assert check_packaging(packaged_root) == []
+
+
+def test_packaging_accepts_semver_alpha_manifest(packaged_root):
+    path = packaged_root / PACKAGE / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["version"] = "0.1.0-alpha.1"
+    path.write_text(json.dumps(manifest))
+    assert AwesomeVersion(manifest["version"]).valid
     assert check_packaging(packaged_root) == []
 
 
@@ -143,12 +153,19 @@ def test_client_requirement_tracks_lock_version(tmp_path):
 def test_release_please_targets_the_ha_manifest_version():
     config = json.loads((ROOT / "release-please-config.json").read_text())
     release_versions = json.loads((ROOT / ".release-please-manifest.json").read_text())
+    package = config["packages"]["."]
+    assert package["release-type"] == "simple"
     updater = {
         "type": "json",
         "path": "custom_components/assist_live/manifest.json",
         "jsonpath": "$.version",
     }
-    assert updater in config["packages"]["."]["extra-files"]
+    if release_versions["."] == "0.0.0":
+        assert package.get("initial-version") == "0.1.0-alpha.1"
+        assert package.get("prerelease") is True
+        assert package.get("include-component-in-tag") is False
+        assert package.get("include-v-in-tag") is True
+    assert updater in package["extra-files"]
     manifest = json.loads((ROOT / updater["path"]).read_text())
     assert manifest["version"] == release_versions["."]
 

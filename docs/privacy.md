@@ -1,6 +1,6 @@
 # Privacy
 
-The project is experimental and has no release.
+The integration is an alpha.
 
 ## Destination checks
 

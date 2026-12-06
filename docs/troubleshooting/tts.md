@@ -1,7 +1,5 @@
 # TTS fallback
 
-The integration is experimental and has no release.
-
 ## Text and voice
 
 The entity reads each HA text part one time and sends it to the server without a full-reply wait.

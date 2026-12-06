@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-This is the public design for an experimental project. No release is available.
+This is the public design for the alpha.
 The integration supplies forwarding entities, fallback, turn records, and latency sensors.
 The server supplies audio gateways, providers, and the turn detector. The ESPHome component sends authenticated timing events through UDP or WebSocket.
 No P0 or P1 acceptance result is available in this repository.
@@ -73,7 +73,6 @@ The domain is `assist_live`.
 The project selects `integration_type: service` and `iot_class: local_push` for the manifest.
 The HA minimum and those manifest values are project design decisions.
 The manifest pins the published pre-release `assist-live-client==0.1.0a3` from PyPI.
-The integration itself has no release.
 
 The release manifest must pin `assist-live-client==<exact version>`.
 That version must be on PyPI before the integration release.

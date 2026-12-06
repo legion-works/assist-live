@@ -479,7 +479,6 @@ The current history check examines the bootstrap commit also.
 ## CI and local checks
 
 Date: 2026-10-24 (UTC).
-The project is experimental and has no release.
 The single mandatory GitHub check is `ci-complete`.
 Repository administrators must select this check in branch protection after publication.
 Its dependencies are `lint`, `typecheck`, `unit`, `ha`, `hassfest`, `hacs`, and `secrets`.
@@ -4325,7 +4324,6 @@ No production timing value changes.
 Date: 2026-11-22 (UTC).
 
 The manifest, development environment, Taskfile, and CI use the published PyPI pre-release `assist-live-client==0.1.0a1`.
-The integration itself has no release.
 `uv lock` changed only the client requirement metadata and client package record.
 No HA or test package changed in the lock.
 

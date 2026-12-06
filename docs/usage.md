@@ -1,6 +1,6 @@
 # Use assist-live
 
-The integration is experimental and has no release. See [setup](setup.md) for prerequisites and installation.
+See [setup](setup.md) for prerequisites and installation.
 
 ## Use cases
 

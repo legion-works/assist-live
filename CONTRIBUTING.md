@@ -2,7 +2,7 @@
 
 ## Status
 
-The project is experimental. No release is available.
+The project is an alpha.
 Read [the design](docs/design.md) before changes to behavior.
 Use synthetic data in tests.
 Do not add personal data, secrets, or household recordings.

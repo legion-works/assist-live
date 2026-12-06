@@ -1,6 +1,5 @@
 # Recording consent
 
-The project is experimental and has no release.
 No volunteer recording is available at this time.
 Get operator approval for the corpus source before collection or import.
 

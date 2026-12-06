@@ -9,7 +9,6 @@ The public-interface criterion is the component `__all__` export.
 This criterion does not include the TTS fallback helper in the public interface.
 The developer documentation gives pipeline run instructions, but no instructions for these two setup functions.
 The decision uses the export criterion.
-The project is experimental and has no release.
 
 ## Automatic setup
 

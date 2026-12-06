@@ -3,7 +3,6 @@
 For public contributions, use the [recording instructions](../contributing-recordings.md).
 Use this kit only to review the private recording procedure. The project does not recruit speakers.
 
-The project is experimental and has no release.
 This kit collects generic commands for virtual test entities, not recordings from a home.
 Get operator approval for collection and the source before recording starts.
 Keep all audio, signed consent, and identity mappings external to Git.
