@@ -165,6 +165,10 @@ def test_release_please_targets_the_ha_manifest_version():
         assert package.get("prerelease") is True
         assert package.get("include-component-in-tag") is False
         assert package.get("include-v-in-tag") is True
+    # Each release after the first increases only the alpha number; the default strategy
+    # turns a feature after 0.1.0-alpha.1 into 0.2.0-alpha.1.
+    assert package.get("prerelease") is True
+    assert package.get("versioning") == "prerelease"
     assert updater in package["extra-files"]
     manifest = json.loads((ROOT / updater["path"]).read_text())
     assert manifest["version"] == release_versions["."]

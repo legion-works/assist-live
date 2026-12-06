@@ -6,6 +6,7 @@
       "package-name": "assist-live",
       "initial-version": "0.1.0-alpha.1",
       "prerelease": true,
+      "versioning": "prerelease",
       "include-component-in-tag": false,
       "include-v-in-tag": true,
       "extra-files": [
