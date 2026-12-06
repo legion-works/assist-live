@@ -18,6 +18,23 @@ No release is available. To install the integration from the repository:
 2. Restart HA.
 3. Do the steps in [Server and standard engines](#server-and-standard-engines).
 
+### First release: manual install
+
+Use these instructions when the first release is available.
+
+1. On [GitHub Releases](https://github.com/legion-works/assist-live/releases), select the release tag for the version you want to install. Download its `assist-live.zip` asset. Do not use the automatic source ZIP.
+2. Unzip the file into a temporary folder. Make sure that the `version` in `custom_components/assist_live/manifest.json` is the release version.
+3. In your HA configuration folder, make a `custom_components/` folder if necessary. Copy the `assist_live/` folder from the ZIP into it.
+4. Restart HA. In **Settings > Devices & services > Add integration**, select **assist-live**. Do the steps in [Server and standard engines](#server-and-standard-engines).
+
+### First release: upgrade and rollback
+
+1. Before an upgrade, make a HA backup. Keep the ZIP for the installed version.
+2. Download and unzip the file from the new release tag. Check the version in its manifest as for a new install.
+3. Stop HA. Remove the complete `custom_components/assist_live/` folder. Copy the `assist_live/` folder from the new ZIP into `custom_components/`.
+4. Start HA. In **Settings > Devices & services**, make sure that your **assist-live** entry loads.
+5. To roll back, stop HA and replace the complete integration folder with the folder from the previous ZIP. If the upgrade changed the HA configuration, use the backup from before the upgrade. Start HA and check the entry again.
+
 ## Devices
 
 The [satellite reply test](verification.md#reply-start-before-slow-server-audio-on-a-satellite-2026-11-25-utc) used one Home Assistant Voice Preview Edition with stock firmware. It did not test question replies.

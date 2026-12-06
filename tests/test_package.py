@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 import yaml
@@ -139,17 +140,33 @@ def test_client_requirement_tracks_lock_version(tmp_path):
     assert not valid_client_requirement(tmp_path, ["assist-live-client==0.0.0"])
 
 
-def test_release_archive_passes_its_extracted_packaging_check(tmp_path):
+def test_release_please_targets_the_ha_manifest_version():
+    config = json.loads((ROOT / "release-please-config.json").read_text())
+    release_versions = json.loads((ROOT / ".release-please-manifest.json").read_text())
+    updater = {
+        "type": "json",
+        "path": "custom_components/assist_live/manifest.json",
+        "jsonpath": "$.version",
+    }
+    assert updater in config["packages"]["."]["extra-files"]
+    manifest = json.loads((ROOT / updater["path"]).read_text())
+    assert manifest["version"] == release_versions["."]
+
+
+def test_release_archive_imports_from_its_install_layout(tmp_path):
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/release-artifacts.yml").read_text()
     )
-    command = next(
-        step["run"]
-        for step in workflow["jobs"]["archive"]["steps"]
-        if step.get("name") == "Build and check the archive without publication"
+    steps = workflow["jobs"]["archive"]["steps"]
+    build = next(
+        (step for step in steps if step.get("name") == "Build the install archive"),
+        None,
+    )
+    assert build is not None, (
+        "The install archive must build without using the locked HA environment"
     )
     result = subprocess.run(
-        ["bash", "-e", "-c", command],
+        ["bash", "-e", "-c", build["run"]],
         cwd=ROOT,
         env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
         capture_output=True,
@@ -161,6 +178,16 @@ def test_release_archive_passes_its_extracted_packaging_check(tmp_path):
         f"release_archive_packaging_failed\n{result.stdout}\n{result.stderr}"
     )
     extracted = tmp_path / "package"
+    with ZipFile(tmp_path / "assist-live.zip") as archive:
+        assert archive.testzip() is None
+        assert f"{PACKAGE}/manifest.json" in archive.namelist()
+        assert all(
+            name in {"LICENSE", "hacs.json", "uv.lock", "custom_components/"}
+            or name.startswith(f"{PACKAGE}/")
+            for name in archive.namelist()
+        )
+        archive.extractall(extracted)
+    assert check_packaging(extracted) == []
     for name in ("brand/icon.png", "brand/icon@2x.png"):
         assert (extracted / PACKAGE / name).read_bytes() == (
             ROOT / PACKAGE / name

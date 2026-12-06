@@ -16,6 +16,7 @@ These are design goals, not compatibility or performance claims.
 ## User documentation
 
 - [Setup and devices](docs/setup.md)
+- [Manual install from a versioned archive (for the first release)](docs/setup.md#first-release-manual-install)
 - [Use cases, entities, and automation examples](docs/usage.md)
 - [Configuration](docs/configuration.md)
 - [Problem checks](docs/usage.md#problem-checks)

@@ -12,6 +12,11 @@ jobs:
   release-please:
     needs: archive
     runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      release_tag: ${{ steps.release.outputs.tag_name }}
+      release_sha: ${{ steps.release.outputs.sha }}
+      release_version: ${{ steps.release.outputs.version }}
     # Release proposals and releases need write access after operator approval.
     permissions:
       contents: write
@@ -21,7 +26,41 @@ jobs:
         env:
           APPROVED: ${{ vars.ASSIST_LIVE_RELEASES_APPROVED }}
         run: test "$APPROVED" = true
-      - uses: googleapis/release-please-action@c2a5a2bd6a758a0937f1ddb1e8950609867ed15c # v4.3.0
+      - id: release
+        uses: googleapis/release-please-action@c2a5a2bd6a758a0937f1ddb1e8950609867ed15c # v4.3.0
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+  build-release:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-artifacts.yml
+    with:
+      release_tag: ${{ needs.release-please.outputs.release_tag }}
+      release_sha: ${{ needs.release-please.outputs.release_sha }}
+      release_version: ${{ needs.release-please.outputs.release_version }}
+  attach-release:
+    needs: [release-please, build-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Require release authorization
+        env:
+          APPROVED: ${{ vars.ASSIST_LIVE_RELEASES_APPROVED }}
+        run: test "$APPROVED" = true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: assist-live-release
+          path: ${{ runner.temp }}/release
+      - name: Verify and attach the release files
+        working-directory: ${{ runner.temp }}/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release-please.outputs.release_tag }}
+        run: |
+          test -n "$RELEASE_TAG"
+          sha256sum --check --strict assist-live.zip.sha256
+          gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" assist-live.zip assist-live.zip.sha256
