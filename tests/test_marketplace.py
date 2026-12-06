@@ -42,13 +42,73 @@ def test_released_without_validation_is_not_a_rejection():
 
 @pytest.fixture
 def record():
-    text = (ROOT / "docs/research/q3-marketplace.md").read_text()
-    match = re.search(r"```json\n(.*?)\n```", text, re.S)
-    assert match is not None
-    return json.loads(match[1])
+    from tools import check_marketplace as probe
+
+    date = "2026-10-24"
+    commit = "a" * 40
+    return {
+        "minimum": "2026.11",
+        "checked_at": date,
+        "status": "pending_release",
+        "release_version": None,
+        "sources": {
+            key: {
+                "url": url,
+                "checked_at": date,
+                "http_status": 404 if key == "release_notes" else 200,
+                "sha256": "a" * 64,
+                "latest_stable": "2026.10.4",
+                "target_releases": [],
+            }
+            for key, url in probe.SOURCES.items()
+        },
+        "validation": dict.fromkeys(("integration", "app_fixture", "mixed_fixture")),
+        "rule": {
+            "url": probe.RULE_URL,
+            "checked_at": date,
+            "state": "documented",
+            "quote": probe.RULE_QUOTE,
+        },
+        "validator": {
+            "documentation": probe.VALIDATION_URL,
+            "checked_at": date,
+            "commit": commit,
+            "tag": "dev",
+            "source_url": (
+                f"https://github.com/home-assistant/core/blob/{commit}/"
+                "homeassistant/components/marketplace/repositories/integration.py"
+            ),
+            "quote": "raise AppRepositoryError(self.data.full_name)",
+        },
+    }
 
 
-def test_record_status_is_offline_and_does_not_mean_acceptance(monkeypatch, capsys):
+@pytest.fixture
+def pending_report(record, tmp_path):
+    report = tmp_path / "pending.md"
+    report.write_text(
+        "## Check-again condition and procedure\n"
+        "1. Check for the first stable `2026.11.x`. Use --live --record-status.\n"
+        "2. Read homeassistant/components/marketplace/repositories/integration.py.\n"
+        "3. Make a local fixture.\n"
+        "4. Use Settings > Marketplace on loopback.\n"
+        "5. Record the result. Run uv run python tools/check_marketplace.py --minimum "
+        "2026.11 --report docs/research/q3-marketplace.md --require-accepted.\n\n"
+        "## Recorded source data\n\n" + "```json\n" + json.dumps(record) + "\n```\n"
+    )
+    return report
+
+
+def test_current_production_report_records_acceptance(capsys):
+    from tools.check_marketplace import main
+
+    assert main(["--minimum", "2026.11", "--require-accepted"]) == 0
+    assert capsys.readouterr().out == "PASS Q3 accepted\n"
+
+
+def test_record_status_is_offline_and_does_not_mean_acceptance(
+    pending_report, monkeypatch, capsys
+):
     from tools import check_marketplace
 
     def no_network(*args, **kwargs):
@@ -61,7 +121,7 @@ def test_record_status_is_offline_and_does_not_mean_acceptance(monkeypatch, caps
                 "--minimum",
                 "2026.11",
                 "--report",
-                str(ROOT / "docs/research/q3-marketplace.md"),
+                str(pending_report),
                 "--record-status",
             ]
         )
@@ -73,10 +133,10 @@ def test_record_status_is_offline_and_does_not_mean_acceptance(monkeypatch, caps
     )
 
 
-def test_require_accepted_fails_today_with_named_reason(capsys):
+def test_require_accepted_fails_for_pending_with_named_reason(pending_report, capsys):
     from tools.check_marketplace import main
 
-    assert main(["--minimum", "2026.11", "--require-accepted"]) == 1
+    assert main(["--report", str(pending_report), "--require-accepted"]) == 1
     assert "FAIL Q3 pending_release: HA 2026.11 has no recorded stable release" in (
         capsys.readouterr().out
     )
@@ -231,7 +291,9 @@ def test_live_probe_reads_official_metadata_and_pins_core(monkeypatch):
     assert probe.validate_record(result, "2026.11") == []
 
 
-def test_local_app_fixture_is_not_marketplace_acceptance(tmp_path, capsys):
+def test_local_app_fixture_is_not_marketplace_acceptance(
+    tmp_path, pending_report, capsys
+):
     from tools.check_marketplace import main
 
     repository = tmp_path / "app-repository"
@@ -250,7 +312,7 @@ def test_local_app_fixture_is_not_marketplace_acceptance(tmp_path, capsys):
     shutil.copytree(ROOT / "custom_components", mixed / "custom_components")
     assert (mixed / "repository.yaml").is_file()
     assert (mixed / "custom_components/assist_live/manifest.json").is_file()
-    assert main(["--require-accepted"]) == 1
+    assert main(["--report", str(pending_report), "--require-accepted"]) == 1
     assert "FAIL Q3 pending_release" in capsys.readouterr().out
 
 
@@ -299,11 +361,11 @@ def test_released_record_requires_marketplace_not_hacs_results(released_record):
 
 @pytest.mark.parametrize("mutation", ["section", "steps_1_to_4", "acceptance_command"])
 def test_pending_report_requires_complete_check_again_procedure(
-    mutation, tmp_path, capsys
+    mutation, pending_report, capsys
 ):
     from tools.check_marketplace import main
 
-    original = (ROOT / "docs/research/q3-marketplace.md").read_text()
+    original = pending_report.read_text()
     text = original
     if mutation == "section":
         text = re.sub(
@@ -317,17 +379,18 @@ def test_pending_report_requires_complete_check_again_procedure(
     else:
         text = text.replace("--require-accepted", "--record-status")
     assert text != original
-    report = tmp_path / "report.md"
-    report.write_text(text)
-    assert main(["--record-status", "--report", str(report)]) == 1
+    pending_report.write_text(text)
+    assert main(["--record-status", "--report", str(pending_report)]) == 1
     assert "FAIL Q3 procedure:" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("mixed_outcome", ["accepted", "rejected"])
 def test_complete_released_install_record_passes_acceptance_gate(
-    released_record, tmp_path, capsys
+    released_record, tmp_path, capsys, mixed_outcome
 ):
     from tools.check_marketplace import main
 
+    released_record["validation"]["mixed_fixture"]["outcome"] = mixed_outcome
     report = tmp_path / "report.md"
     report.write_text("```json\n" + json.dumps(released_record) + "\n```\n")
     assert main(["--require-accepted", "--report", str(report)]) == 0

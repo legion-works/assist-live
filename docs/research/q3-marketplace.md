@@ -1,209 +1,165 @@
 # Marketplace release and validation status
 
-Date: 2026-10-24 (UTC).
-Status: `pending_release` for HA `2026.11`.
-The project is experimental and has no release.
-This repository has no Marketplace acceptance result.
-HACS validation success is not Marketplace acceptance.
+Date: 2026-12-06 (UTC).
+Home Assistant `2026.11.3` accepted the integration in an isolated Marketplace install trial.
+It refused the app-only fixture before it wrote integration files.
+It accepted the integration in the mixed fixture and did not install the app.
+The project is experimental. This result does not put the project in the Marketplace catalog.
 
-## Release observations
+## Release and validator
 
-The explicit live probe read these official sources on 2026-10-24 (UTC):
-
-| Source | URL | Observed result |
-| --- | --- | --- |
-| PyPI release list | <https://pypi.org/pypi/homeassistant/json> | Latest stable `2026.10.4`. No stable `2026.11.x` with release files. |
-| Core GitHub releases | <https://api.github.com/repos/home-assistant/core/releases?per_page=100> | Latest stable `2026.10.4`. No stable `2026.11.x` in the latest 100 releases. |
-| November release-note URL | <https://www.home-assistant.io/blog/2026/11/04/release-202611/> | HTTP 404. This URL is a check, not proof of a scheduled release date. |
-
-The GitHub source does not include drafts or prereleases.
-The PyPI source does not include versions without release files or versions with beta, release-candidate, or development suffixes.
-A missing blog page alone does not prove that HA has no release.
-The three observations agree on this date.
-The stored status is a dated observation, not a current network check.
+The [November release notes](https://www.home-assistant.io/blog/2026/11/04/release-202611/) introduce the Marketplace and list patch `2026.11.3`.
+[PyPI](https://pypi.org/project/homeassistant/2026.11.3/) and [GitHub](https://github.com/home-assistant/core/releases/tag/2026.11.3) list the stable release.
+The core tag `2026.11.3` points to commit `92da9f154079459b9e547126f9bd9fce726de16a`.
+The official container reports `2026.11.3` and uses the image digest in the command below.
+The SHA-256 of its `integration.py` is `b18f554b8b7c78b327eb2485aeac5fe7d882a59e21db8b3a179892cb7e241ddc`.
+This value agrees with the file at the core tag.
 
 ## Official rule
 
-Source: [repository structure](https://contributors.home-assistant.io/marketplace/reference/repository-structure/), accessed 2026-10-24 (UTC).
-The section "Types the Marketplace does not install" states:
+The [repository structure](https://contributors.home-assistant.io/marketplace/reference/repository-structure/) page says the Marketplace refuses HA OS app repositories.
+Use **Settings > Apps** for HA OS apps. The [validation page](https://contributors.home-assistant.io/marketplace/reference/validation/) gives the checks before and after the file write.
+The source is in `homeassistant/components/marketplace/repositories/`.
+`hacs/action` and hassfest do not give a Marketplace install result.
 
-> "HACS also handles AppDaemon apps (`apps/`) and Python scripts (`python_scripts/`), and the catalog has lists for them. The Marketplace does not install either. Starting with 2026.11, Home Assistant also blocks the HACS [custom integration](https://contributors.home-assistant.io/glossary/custom-integration/), because the Marketplace replaces it. So on 2026.11 and later, neither installs them."
+The [released integration validator](https://github.com/home-assistant/core/blob/2026.11.3/homeassistant/components/marketplace/repositories/integration.py#L306-L329) can set the content path from `content_in_root`.
+If the path is `custom_components`, it looks for the first directory in that path.
+If it finds no directory and the root has `repository.json`, `repository.yaml`, or `repository.yml`, `AppRepositoryError` stops the check.
+If it finds a directory, it selects the directory without this app-file check.
+The mixed trial shows this difference from the general rule in the documentation.
+The integration, server with HA OS app, and ESPHome component stay in different repositories.
 
-> "The Marketplace also refuses repositories with [apps](https://contributors.home-assistant.io/glossary/app/) for [Home Assistant OS](https://contributors.home-assistant.io/glossary/home-assistant-os/). Those are added as an app repository under **Settings** > **Apps** instead: see [create and share a repository](https://contributors.home-assistant.io/apps/guides/repository/)."
+## Install results
 
-For HA `2026.11` or newer, the Marketplace is the installation method, not the HACS custom integration.
-HA refuses the HACS custom integration itself, not all custom integrations.
-HA OS apps use **Settings > Apps**, not the Marketplace.
-AppDaemon apps and Python scripts are different types that the Marketplace does not install.
+The trial used `git archive` from integration commit `b3eea0654986515d65c8ccfc8be10f11f39034cb`.
+The [test adapter](../../tests/marketplace_install_trial.py) supplied local responses for the repository tree, metadata, and archive bytes.
+It used the built-in `async_register_repository` and `async_install_repository` methods.
+It did not replace the validation, archive extraction, file write, or post-write checks.
+Each case ran in a new container without network access and used a temporary HA configuration directory.
+The default pytest command does not run the adapter or start Docker.
 
-Source: [validation checks](https://contributors.home-assistant.io/marketplace/reference/validation/), accessed 2026-10-24 (UTC).
-The section "What the Marketplace checks" states:
+| Case | Exit | Result |
+| --- | --- | --- |
+| `integration` | 0 | `integration: accepted; archive_requests=1; installed_manifest=yes; app_files=no` |
+| `app-only` | 1 | `app-only: rejected at registration: AppRepositoryError (app_repository); archive_requests=0; installed_manifest=no` |
+| `mixed` | 0 | `mixed: accepted; archive_requests=1; installed_manifest=yes; app_files=no` |
+| `invalid-version` | 1 | `invalid-version: rejected at install: MarketplaceError (installed_manifest_without_version); archive_requests=1; installed_manifest=no` |
 
-> The Marketplace checks before an install, and again after it wrote the files.
-
-The page points to `homeassistant/components/marketplace/repositories/` in core.
-`hacs/action` and hassfest are different checks.
-These checks do not supply the necessary Marketplace install result.
-
-## Pinned development source
-
-The live probe read core `dev` commit `7c3a98ae6f4454d65500438b2fb503363fcf490a`.
-The commit date is `2026-10-24T21:19:01Z`.
-Access date: 2026-10-24 (UTC).
-This is development source, not a released validator.
-
-Source: [integration repository validator](https://github.com/home-assistant/core/blob/7c3a98ae6f4454d65500438b2fb503363fcf490a/homeassistant/components/marketplace/repositories/integration.py#L313-L321).
-The related check is:
-
-```python
-            name = get_first_directory_in_directory(self.tree, "custom_components")
-            if name is None:
-                if (
-                    "repository.json" in self.treefiles
-                    or "repository.yaml" in self.treefiles
-                    or "repository.yml" in self.treefiles
-                ):
-                    raise AppRepositoryError(self.data.full_name)
-```
-
-This branch refuses an app repository when it has no integration directory.
-It does not prove refusal of a mixed repository with an integration and an app.
-The release trial must check the rule against the released source.
-The three-repository layout stays unchanged.
-The [public design record](../design.md) states:
-
-> It must check HA Marketplace rules on a released HA version before an acceptance claim.
+The app-only fixture has `hacs.json`, `repository.yaml`, and `probe_app/config.yaml`. It has no `custom_components` directory.
+The mixed fixture adds the two app files to the integration tree.
+The last case changes the manifest version only in the archive. The released check refused the written manifest and removed it.
+This trial does not test the web UI, GitHub access, catalog review, a tagged release of assist-live, or integration setup.
 
 ## Check-again condition and procedure
 
-This procedure is not a validation result.
-Start it when PyPI publishes the first stable `homeassistant` `2026.11.x` with release files.
-
-Make sure that core GitHub releases has the same tag.
-Read the official release notes.
-
-Do not use a beta, release candidate, `hacs/action`, or a `dev` checkout as the released validator.
-
-1. Run the explicit network probe from the repository root:
+1. Use the first stable `2026.11.x` or a subsequent stable patch in that series.
+   Read the official release metadata. The `--live --record-status` probe does not run an install trial.
+2. Read `homeassistant/components/marketplace/repositories/integration.py` at the release tag.
+   Resolve the tag to a commit. For this trial, the command was:
 
    ```sh
-   uv run python tools/check_marketplace.py --minimum 2026.11 --report docs/research/q3-marketplace.md --live --record-status
+   git ls-remote https://github.com/home-assistant/core.git refs/tags/2026.11.3 'refs/tags/2026.11.3^{}'
    ```
 
-   For GitHub API access, set `GITHUB_TOKEN` or `GH_TOKEN` in the environment before the probe.
-   A shared unauthenticated rate limit can stop the probe with `github_rate_limit`.
-   The probe sends the token only to the HTTPS GitHub API and does not print it.
+3. Prepare the integration archive and the local fixtures. Do not publish fixture repositories.
+4. For a web UI trial, use **Settings > Marketplace** on an isolated installation on loopback.
+   For a trial without network access, run the test adapter from the repository root in Bash:
 
-   After a stable release, the pending record must give a failure until it has released validation records.
-   This command prints source observations. It does not install a repository or change the report.
-
-2. Re-read `homeassistant/components/marketplace/repositories/integration.py` at that release tag.
-   Use `https://github.com/home-assistant/core/blob/<release-tag>/homeassistant/components/marketplace/repositories/integration.py`.
-   Resolve the tag to a commit with `gh api repos/home-assistant/core/git/ref/tags/<tag>`. If `object.type` is `tag`, read `gh api repos/home-assistant/core/git/tags/<object.sha>` and use its `object.sha` commit. Record the tag and resolved commit.
-   Re-read the official rule and validation documentation above.
-   Record the tag, commit, access date, and the complete app-refusal condition.
-   Set `validator.tag` to the stable release version and use that tag in `validator.source_url`.
-   A development-commit URL or a beta/RC tag cannot supply a released validation result.
-
-3. Make the local app-only fixture:
-
-   ```sh
-   uv run pytest tests/test_marketplace.py::test_local_app_fixture_is_not_marketplace_acceptance -q
+   ```bash
+   set -o pipefail
+   revision=b3eea0654986515d65c8ccfc8be10f11f39034cb
+   image=ghcr.io/home-assistant/home-assistant@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847
+   for trial in integration app-only mixed invalid-version; do
+     git archive "$revision" | docker run --rm -i --network none --entrypoint python \
+       --mount "type=bind,src=$PWD/tests/marketplace_install_trial.py,dst=/trial.py,readonly" \
+       "$image" /trial.py "$trial" "$revision"
+     printf 'exit=%s\n' "$?"
+   done
    ```
 
-   The test writes `app-repository/repository.yaml` and `app-repository/probe_app/config.yaml` below the temporary test directory.
-   The fixture has no `custom_components` directory.
-   The test also makes `mixed-repository` with the app descriptor and a copy of `custom_components`.
-   It has synthetic metadata only. Do not publish it or build an app image.
-
-   This test makes the fixture. It does not run the Marketplace validator.
-
-4. With operator approval, start a different HA `2026.11.x` test container on loopback.
-   Do not use the HA `2026.10.3` instance or a household instance.
-   Use **Settings > Marketplace**, the documented install path, for the integration repository.
-   Necessary result: acceptance of the integration repository.
-   Apply the same released install-time validator to the local fixture through an isolated repository-source test adapter.
-   The adapter must supply the fixture tree where the Marketplace usually reads repository files.
-
-   Do not publish a fixture repository for the public-GitHub input requirement.
-   Necessary result: `AppRepositoryError` and refusal before the Marketplace installs files.
-   Use the same adapter for the mixed fixture.
-   Record its actual result without a necessary accept/refuse outcome.
-   The documented rule and the development branch are different on this condition.
-   Keep the three-repository layout for each possible result.
-
-   An adapter is necessary because the documented UI accepts public GitHub repositories, not local directories.
-   Its implementation and all three released install trials stay pending.
-
-5. Record all three outcomes in this report.
-
-   Include the release version, validator, and dated source logs.
-   `PASS` from HACS does not count as a Marketplace outcome.
-   An acceptance claim must have `PASS Q3 accepted` from the isolated gate:
+5. Record the acceptance of the integration and the refusal of the app-only fixture.
+   Record the mixed result without a specified outcome. Run the record check:
 
    ```sh
    uv run python tools/check_marketplace.py --minimum 2026.11 --report docs/research/q3-marketplace.md --require-accepted
    ```
 
-   Only `PASS Q3 accepted` from this gate lets the project claim acceptance.
-   Today it gives `FAIL Q3 pending_release: HA 2026.11 has no recorded stable release` and exit 1.
+   This check must give `PASS Q3 accepted` and exit 0.
 
 ## Recorded source data
 
 The offline gate reads this record. It does not use the network.
-The `sha256` values identify the HTTP response bodies read by the live probe.
-Null validation fields mean no install trial, not acceptance.
+The `sha256` values identify the HTTP response bodies from the official sources.
 
 ```json
 {
   "minimum": "2026.11",
-  "checked_at": "2026-10-24",
-  "status": "pending_release",
-  "release_version": null,
+  "checked_at": "2026-12-06",
+  "status": "accepted",
+  "release_version": "2026.11.3",
   "sources": {
     "pypi": {
       "url": "https://pypi.org/pypi/homeassistant/json",
-      "checked_at": "2026-10-24",
+      "checked_at": "2026-12-06",
       "http_status": 200,
-      "sha256": "55e354feed5ad560892b3e76bc2b84718fd852ef9862771ff203204d49a97112",
-      "latest_stable": "2026.10.4",
-      "target_releases": []
+      "sha256": "86852157bd2d9d8fd1afedbf8dece5c9454625a2437bbc622cd6896ce17078b0",
+      "latest_stable": "2026.12.0",
+      "target_releases": ["2026.11.0", "2026.11.1", "2026.11.2", "2026.11.3"]
     },
     "github": {
       "url": "https://api.github.com/repos/home-assistant/core/releases?per_page=100",
-      "checked_at": "2026-10-24",
+      "checked_at": "2026-12-06",
       "http_status": 200,
-      "sha256": "11e7c2dfb6a799e7e5e7da42f80bd2b4c282e80ed25116855df30c057acf1a3c",
-      "latest_stable": "2026.10.4",
-      "target_releases": []
+      "sha256": "4cc4f5ad9e77015cb2bc0dbff33f3f32b942b7726917cc6d620603ecd2dc2570",
+      "latest_stable": "2026.12.0",
+      "target_releases": ["2026.11.0", "2026.11.1", "2026.11.2", "2026.11.3"]
     },
     "release_notes": {
       "url": "https://www.home-assistant.io/blog/2026/11/04/release-202611/",
-      "checked_at": "2026-10-24",
-      "http_status": 404,
-      "sha256": "6ed3bd27c4df160a2c85c0dc84862d84b082f71e0f15e88cd75fa2875ef7498b"
+      "checked_at": "2026-12-06",
+      "http_status": 200,
+      "sha256": "48c97e0678802c6e06394f011f9bac4e62ad0b4cc76c2a3234b24cc84ab0a63c"
     }
   },
   "validation": {
-    "integration": null,
-    "app_fixture": null,
-    "mixed_fixture": null
+    "integration": {
+      "validator": "marketplace_install",
+      "release_version": "2026.11.3",
+      "checked_at": "2026-12-06",
+      "outcome": "accepted",
+      "source_record": "#install-results: integration"
+    },
+    "app_fixture": {
+      "validator": "marketplace_install",
+      "release_version": "2026.11.3",
+      "checked_at": "2026-12-06",
+      "outcome": "rejected",
+      "source_record": "#install-results: app-only; AppRepositoryError"
+    },
+    "mixed_fixture": {
+      "validator": "marketplace_install",
+      "release_version": "2026.11.3",
+      "checked_at": "2026-12-06",
+      "outcome": "accepted",
+      "source_record": "#install-results: mixed; no app files installed"
+    }
   },
   "rule": {
     "url": "https://contributors.home-assistant.io/marketplace/reference/repository-structure/",
-    "checked_at": "2026-10-24",
+    "checked_at": "2026-12-06",
     "state": "documented",
     "quote": "The Marketplace also refuses repositories with apps for Home Assistant OS."
   },
   "validator": {
     "documentation": "https://contributors.home-assistant.io/marketplace/reference/validation/",
-    "checked_at": "2026-10-24",
-    "commit": "7c3a98ae6f4454d65500438b2fb503363fcf490a",
-    "tag": "dev",
-    "commit_date": "2026-10-24T21:19:01Z",
-    "source_url": "https://github.com/home-assistant/core/blob/7c3a98ae6f4454d65500438b2fb503363fcf490a/homeassistant/components/marketplace/repositories/integration.py",
-    "line": 317,
-    "quote": "            name = get_first_directory_in_directory(self.tree, \"custom_components\")\n            if name is None:\n                if (\n                    \"repository.json\" in self.treefiles\n                    or \"repository.yaml\" in self.treefiles\n                    or \"repository.yml\" in self.treefiles\n                ):\n                    raise AppRepositoryError(self.data.full_name)\n                raise MarketplaceError(\n                    translation_domain=DOMAIN,\n                    translation_key=\"structure_not_compliant\",\n                    translation_placeholders={\n                        \"repository\": self.data.full_name,\n                        \"version\": str(ref_version(self.ref)),\n                    },\n                )"
+    "checked_at": "2026-12-06",
+    "commit": "92da9f154079459b9e547126f9bd9fce726de16a",
+    "tag": "2026.11.3",
+    "release_version": "2026.11.3",
+    "commit_date": "2026-11-23T20:47:39Z",
+    "source_url": "https://github.com/home-assistant/core/blob/2026.11.3/homeassistant/components/marketplace/repositories/integration.py",
+    "line": 309,
+    "quote": "        if self.repository_manifest.content_in_root:\n            self.content.path.remote = \"\"\n\n        if self.content.path.remote == \"custom_components\":\n            name = get_first_directory_in_directory(self.tree, \"custom_components\")\n            if name is None:\n                if (\n                    \"repository.json\" in self.treefiles\n                    or \"repository.yaml\" in self.treefiles\n                    or \"repository.yml\" in self.treefiles\n                ):\n                    raise AppRepositoryError(self.data.full_name)"
   }
 }
 ```

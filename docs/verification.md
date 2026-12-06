@@ -5223,3 +5223,26 @@ Cancellation gave no better results than the chime in the audio. The audio proce
 The interval from the playback report to the chime in the microphone stream changed between builds. It was approximately 130–290 ms.
 The recommended setup keeps **Wake sound** off and uses the LED ring as the listening signal.
 The `wake_sound_mute` and `wake_sound_mute_delay_ms` options stay available, but are not recommended.
+
+## Marketplace install check (2026-12-06 UTC)
+
+The trial used the built-in Marketplace from Home Assistant `2026.11.3`.
+The core tag points to `92da9f154079459b9e547126f9bd9fce726de16a`.
+The image digest and trial commands are in the [Marketplace record](research/q3-marketplace.md#check-again-condition-and-procedure).
+The test adapter supplied a Git archive of `b3eea0654986515d65c8ccfc8be10f11f39034cb` and synthetic app metadata.
+Each trial ran in a new Docker container without network access.
+
+| Trial | Result |
+|---|---|
+| Integration | Accepted. The Marketplace wrote the integration manifest. Exit 0. |
+| App only | `AppRepositoryError (app_repository)` at registration. No archive request or manifest write. Exit 1. |
+| Mixed tree | Accepted the integration. The Marketplace did not write the app files. Exit 0. |
+| Archive with an invalid manifest version | `MarketplaceError (installed_manifest_without_version)` at install. The Marketplace removed the written manifest. Exit 1. |
+
+The record check gave `PASS Q3 accepted` and exit 0:
+
+```sh
+uv run --no-sync python tools/check_marketplace.py --minimum 2026.11 --report docs/research/q3-marketplace.md --require-accepted
+```
+
+This result does not test GitHub access, catalog review, or integration setup.
