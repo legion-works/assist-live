@@ -5191,3 +5191,35 @@ The updated tests gave 250 satisfactory results on HA 2026.10.4 and 251 on HA 20
 
 Each of the 16 test-only faults gave one unsatisfactory test result. The tests include reply playback, stored turn state, reconfiguration, diagnostics, and repair cleanup.
 The four test files gave 138 satisfactory results on HA 2026.10.4 and 138 on HA 2026.11.3. The integration code did not change.
+
+## Wake sound and voice recognition (2026-12-06)
+
+The offline test replayed 103 recorded commands from one Voice PE in a living room.
+The same device recorded the chime. The server used the local `parakeet-tdt-0.6b-v2` recognizer and the `safe` turn rules.
+Two tests used spoken commands on the device. These results apply to this test only.
+
+The Voice PE audio processor did not remove the chime from the microphone signal.
+Most of the chime energy was at 790–940 Hz, in the voice frequency range.
+In the tests with a wait, the user spoke about 0.4 s after the chime ended.
+
+The table gives the percentage of commands for which the transcript was the same as the command text.
+
+| Offline test | Result |
+|---|---:|
+| No chime | 98.0 % |
+| Chime in the audio, with a wait | 75.5 % |
+| Chime in the audio, with words during the chime | 48–61 % |
+| All chime samples set to `0`, with a wait | 89.2 % |
+| All chime samples set to `0`, with words during the chime | 6–11 % |
+| Chime 24 dB quieter, with words during the chime | 76.8 % |
+
+With the wake sound on, stock ESPHome waited 300 ms, then started to listen without microphone history.
+The chime filled the first part of the recording. Four of six commands did not give a satisfactory result in the stock device test.
+
+The mute removed the first words when the user spoke during the chime. The start detector then missed the command.
+The cancellation tests used an adaptive filter, fitted subtraction, notch filters, and a combination of these methods.
+Cancellation gave no better results than the chime in the audio. The audio processor changed the chime differently in each turn.
+
+The interval from the playback report to the chime in the microphone stream changed between builds. It was approximately 130–290 ms.
+The recommended setup keeps **Wake sound** off and uses the LED ring as the listening signal.
+The `wake_sound_mute` and `wake_sound_mute_delay_ms` options stay available, but are not recommended.

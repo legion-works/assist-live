@@ -26,6 +26,17 @@ The integration can use Assist satellites that have an `assist_satellite` entity
 
 The integration cannot use a device without the two entities. A speaker that only has a `media_player` entity is not an Assist satellite.
 
+### Voice PE wake sound
+
+Keep **Wake sound** off as in the recommended setup. Use the LED ring as the listening signal.
+If you use the chime, wait for it to end before you speak. More commands can give incorrect transcripts.
+
+The offline tests used audio from one Voice PE.
+Without the chime, the transcript was the same as the command text for 98.0 % of commands.
+With the chime in the audio, the result was 75.5 % when the user spoke about 0.4 s after it ended.
+When the user spoke during the chime, the result was 48–61 %.
+See the [wake sound trade-off](https://github.com/legion-works/assist-live-esphome/blob/main/docs/pre-roll.md) for more test results.
+
 ## Server and standard engines
 
 1. Configure a standard HA STT entity and TTS entity.
