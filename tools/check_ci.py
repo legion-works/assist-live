@@ -72,6 +72,7 @@ HA_MATRIX = [
     {"ha": "2026.10.1", "plugin": "0.13.372", "member": "minimum"},
     {"ha": "2026.10.4", "plugin": "0.13.375", "member": "current"},
     {"ha": "2026.11.3", "plugin": "0.13.375", "member": "compatibility"},
+    {"ha": "2026.12.0", "plugin": "0.13.375", "member": "compatibility_december"},
 ]
 
 

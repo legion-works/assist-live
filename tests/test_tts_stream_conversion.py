@@ -156,7 +156,11 @@ async def test_ha_tts_stream_conversion_keeps_streaming_wav_pcm(
                 )
         with wave.open(io.BytesIO(b"".join(emitted)), "rb") as source:
             assert source.readframes(len(mono_pcm) // 2 + 1) == mono_pcm
-        has_wav_fast_path = version("homeassistant") in ("2026.11.2", "2026.11.3")
+        has_wav_fast_path = version("homeassistant") in (
+            "2026.11.2",
+            "2026.11.3",
+            "2026.12.0",
+        )
         if has_wav_fast_path and channels == 1:
             assert ffmpeg_commands == [], "HA_WAV_FAST_PATH_NOT_USED"
         else:

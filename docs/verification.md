@@ -5244,3 +5244,18 @@ uv run --no-sync python tools/check_marketplace.py --minimum 2026.11 --report do
 ```
 
 This result does not test GitHub access, catalog review, or integration setup.
+
+## HA 2026.12.0 test target (2026-12-07 UTC)
+
+The test matrix includes HA `2026.10.1`, `2026.10.4`, `2026.11.3`, and `2026.12.0`.
+The minimum stays at `2026.10.1`. The locked development environment stays at `2026.10.4`.
+
+Use `task ha-2026-12` to install and test the December version.
+The full December suite gave `2468 passed`. Pytest reports warnings as errors.
+The run used Python `3.14.2` and read the installed HA version before pytest.
+This run did not use physical satellites or the next-generation voice preview.
+
+[The latest test plugin on PyPI](https://pypi.org/pypi/pytest-homeassistant-custom-component/0.13.375/json) pins HA `2026.10.4`.
+The December task uses the same plugin with overrides for HA, SQLAlchemy, and the Supervisor client library.
+The pins come from [Core package metadata](https://pypi.org/pypi/homeassistant/2026.12.0/json) and the [Supervisor manifest](https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/hassio/manifest.json).
+The test plugin also uses the logger helper adapter from the November task.

@@ -2,6 +2,7 @@ import copy
 import inspect
 import json
 import logging
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -40,7 +41,13 @@ def test_pipeline_fields_include_voice_and_language_pairs():
 def test_public_creation_and_update_exports_and_signatures():
     from homeassistant.components import assist_pipeline
     from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.typing import UNDEFINED, UndefinedType
+    from homeassistant.helpers import typing as ha_typing
+
+    if hasattr(ha_typing, "Undefined"):
+        undefined_default = undefined_type = ha_typing.Undefined
+    else:
+        undefined_default = ha_typing.UNDEFINED
+        undefined_type = ha_typing.UndefinedType
 
     assert {"async_create_default_pipeline", "async_update_pipeline"} <= set(
         assist_pipeline.__all__
@@ -86,14 +93,10 @@ def test_public_creation_and_update_exports_and_signatures():
     for name in [*strings, *nullable, "prefer_local_intents"]:
         param = update.parameters[name]
         assert param.kind == inspect.Parameter.KEYWORD_ONLY
-        assert param.default is UNDEFINED
-        expected = (
-            bool | UndefinedType
-            if name == "prefer_local_intents"
-            else (
-                str | UndefinedType | None if name in nullable else str | UndefinedType
-            )
-        )
+        assert param.default is undefined_default
+        expected = (bool if name == "prefer_local_intents" else str) | undefined_type
+        if name in nullable:
+            expected |= None
         assert param.annotation == expected
     assert update.return_annotation is None
     assert inspect.iscoroutinefunction(assist_pipeline.async_create_default_pipeline)
@@ -233,13 +236,12 @@ async def test_native_pipeline_preserves_assist_live_stt_result_and_timing(
             end_stage=assist_pipeline.PipelineStage.STT,
         )
         await drain_timing_events(ledger)
-        assert [event.type for event in events] == [
-            "run-start",
-            "stt-start",
-            "stt-end",
-            "run-end",
-        ]
-        assert events[2].data == {"stt_output": {"text": "native pipeline command"}}
+        expected_events = ["run-start", "stt-start"]
+        if version("homeassistant") == "2026.12.0":
+            expected_events.append("stt-vad-end")
+        expected_events.extend(("stt-end", "run-end"))
+        assert [event.type for event in events] == expected_events
+        assert events[-2].data == {"stt_output": {"text": "native pipeline command"}}
         assert len(ledger.records) == 1
         record = ledger.latest["satellite-native"]
         assert record.turn.turn_type == "voice"

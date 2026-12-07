@@ -1,0 +1,3 @@
+homeassistant==2026.12.0
+sqlalchemy==2.1.9
+aiohasupervisor==0.11.0

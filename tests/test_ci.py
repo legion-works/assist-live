@@ -18,6 +18,21 @@ def test_ha_plugin_is_active(request):
     assert request.config.pluginmanager.hasplugin("homeassistant")
 
 
+def test_completion_requires_ha_2026_12_result():
+    from tools.check_ci import results_pass
+
+    needs = {
+        job: {"result": "success"}
+        for job in ("lint", "typecheck", "unit", "ha", "hassfest", "hacs", "secrets")
+    }
+    needs["ha"]["outputs"] = {
+        "minimum": "success",
+        "current": "success",
+        "compatibility": "success",
+    }
+    assert not results_pass(needs)
+
+
 @pytest.mark.parametrize("mode", ["unset", "valid", "missing", "hit"])
 def test_task_privacy_branch(repository, denylist, tmp_path, mode):  # noqa: F811
     tool = repository / "tools/check_public_tree.py"
@@ -69,7 +84,12 @@ def test_completion_requires_each_success(result):
 
     jobs = {"lint", "typecheck", "unit", "ha", "hassfest", "hacs", "secrets"}
     needs: dict[str, dict[str, object]] = {job: {"result": "success"} for job in jobs}
-    outputs = {"minimum": "success", "current": "success", "compatibility": "success"}
+    outputs = {
+        "minimum": "success",
+        "current": "success",
+        "compatibility": "success",
+        "compatibility_december": "success",
+    }
     needs["ha"]["outputs"] = outputs
     assert results_pass(needs)
     for job in jobs:
