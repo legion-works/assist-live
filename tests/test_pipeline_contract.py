@@ -237,7 +237,7 @@ async def test_native_pipeline_preserves_assist_live_stt_result_and_timing(
         )
         await drain_timing_events(ledger)
         expected_events = ["run-start", "stt-start"]
-        if version("homeassistant") == "2026.12.0":
+        if version("homeassistant").startswith("2026.12."):
             expected_events.append("stt-vad-end")
         expected_events.extend(("stt-end", "run-end"))
         assert [event.type for event in events] == expected_events

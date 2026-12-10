@@ -65,7 +65,7 @@ The contract test [`tests/test_receipt_contract.py`](../tests/test_receipt_contr
 
 The HA app must not go into the HACS repository.
 The project selects `2026.10.1` as the HA minimum.
-The CI matrix tests HA `2026.10.1`, `2026.10.4`, `2026.11.3`, and `2026.12.0`.
+The CI matrix tests HA `2026.10.1`, `2026.10.4`, `2026.11.3`, and `2026.12.2`.
 The baseline runtime is stock HA `2026.10.3`.
 These versions are design targets, not a compatibility claim.
 

@@ -50,7 +50,7 @@ Read the [recording instructions](docs/contributing-recordings.md). Then open a 
 
 Use Python `3.14.2` or a subsequent version and `uv`.
 Install FFmpeg and make sure that `ffmpeg` is on `PATH` for the local tests.
-The test matrix uses HA `2026.10.1` (minimum), `2026.10.4`, `2026.11.3`, and `2026.12.0`.
+The test matrix uses HA `2026.10.1` (minimum), `2026.10.4`, `2026.11.3`, and `2026.12.2`.
 The locked development environment uses HA `2026.10.4`.
 Run these commands from the repository root:
 

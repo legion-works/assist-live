@@ -5259,3 +5259,10 @@ This run did not use physical satellites or the next-generation voice preview.
 The December task uses the same plugin with overrides for HA, SQLAlchemy, and the Supervisor client library.
 The pins come from [Core package metadata](https://pypi.org/pypi/homeassistant/2026.12.0/json) and the [Supervisor manifest](https://github.com/home-assistant/core/blob/2026.12.0/homeassistant/components/hassio/manifest.json).
 The test plugin also uses the logger helper adapter from the November task.
+
+## HA 2026.12.2 test target (2026-12-10 UTC)
+
+The December test target moves from HA `2026.12.0` to `2026.12.2`, the newest release.
+The test matrix includes HA `2026.10.1`, `2026.10.4`, `2026.11.3`, and `2026.12.2`.
+The tests that check December behavior accept each `2026.12` patch release.
+The SQLAlchemy and Supervisor client pins do not change: [Core package metadata](https://pypi.org/pypi/homeassistant/2026.12.2/json) and the [Supervisor manifest](https://github.com/home-assistant/core/blob/2026.12.2/homeassistant/components/hassio/manifest.json) give the same versions as for `2026.12.0`.

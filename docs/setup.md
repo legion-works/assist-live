@@ -12,7 +12,7 @@ Before you install the integration, make sure that you have these items:
 - A fallback STT engine and a fallback TTS engine in HA. A new HA installation has no STT engine. For local fallbacks, use [Wyoming Whisper with `faster-whisper`](https://github.com/home-assistant/addons/blob/master/whisper/DOCS.md#option-stt_library) for STT and [Wyoming Piper](https://github.com/home-assistant/addons/blob/master/piper/DOCS.md#installation) for TTS. Follow the [HA installation steps](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/#installing-a-local-assist-pipeline).
 - One or more Assist satellites, for example a Voice PE. Make sure that the same HA device has an `assist_satellite` entity and a compatible [pipeline selector](#devices). Without a compatible device, setup stops at `Satellite binding`. This also applies if you only want STT or TTS.
 
-The automated tests use HA `2026.10.1`, `2026.10.4`, `2026.11.3`, and `2026.12.0`.
+The automated tests use HA `2026.10.1`, `2026.10.4`, `2026.11.3`, and `2026.12.2`.
 
 Select the [release ZIP](#first-release-manual-install) or [HACS](#install-with-hacs). For development, you can also install from a source checkout:
 
