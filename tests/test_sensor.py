@@ -132,6 +132,8 @@ async def test_fallback_end_decision_keeps_ha_audio_source(client, ledger):
 
 
 def test_entities_have_device_context_names(client, ledger):
+    from homeassistant.helpers.device_registry import DeviceInfo
+
     from custom_components.assist_live.sensor import TurnLatencySensor
     from custom_components.assist_live.stt import AssistLiveSTT
     from custom_components.assist_live.tts import AssistLiveTTS
@@ -155,7 +157,6 @@ def test_entities_have_device_context_names(client, ledger):
         assert entity.has_entity_name, key
         assert entity.translation_key == key
         # An unregistered satellite device keeps a different name for each key.
-        assert entity.device_info == {
-            "identifiers": {("assist_live", "satellite-a")},
-            "name": "satellite-a",
-        }, key
+        assert entity.device_info == DeviceInfo(
+            identifiers={("assist_live", "satellite-a")}, name="satellite-a"
+        ), key

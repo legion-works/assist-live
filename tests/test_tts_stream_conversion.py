@@ -16,6 +16,7 @@ from assist_live_client.models import (
 )
 from homeassistant.components import tts
 from homeassistant.components.tts.const import DATA_COMPONENT
+from test_pipeline_contract import add_standalone_engine
 from test_pipeline_contract import pipeline_hass as configured_hass  # noqa: F401
 
 from custom_components.assist_live.tts import AssistLiveTTS
@@ -60,7 +61,7 @@ async def test_ha_tts_stream_conversion_keeps_streaming_wav_pcm(
     # the entity name translation is not available. HA refuses an engine
     # without a name.
     forward._attr_name = "Conversion TTS"
-    await hass.data[DATA_COMPONENT].async_add_entities([forward])
+    await add_standalone_engine(hass.data[DATA_COMPONENT], forward)
     emitted = []
     stream_tts = forward.async_stream_tts_audio
 

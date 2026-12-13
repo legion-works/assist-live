@@ -177,6 +177,12 @@ async def pipeline_hass(hass):
     return hass
 
 
+async def add_standalone_engine(component, entity):
+    # An entity without a config entry cannot attach a device.
+    entity._attr_device_info = None
+    await component.async_add_entities([entity])
+
+
 async def test_native_pipeline_preserves_assist_live_stt_result_and_timing(
     pipeline_hass, client, ledger, drain_timing_events, monkeypatch
 ):
@@ -205,7 +211,7 @@ async def test_native_pipeline_preserves_assist_live_stt_result_and_timing(
         "stt.contract_stt",
         "native-entry",
     )
-    await hass.data[DATA_COMPONENT].async_add_entities([forward])
+    await add_standalone_engine(hass.data[DATA_COMPONENT], forward)
     internal_calls = []
     internal = forward.internal_async_process_audio_stream
 

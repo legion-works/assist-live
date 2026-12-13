@@ -14,7 +14,10 @@ from homeassistant.components.tts.const import DATA_COMPONENT
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
-from test_pipeline_contract import pipeline_hass  # noqa: F401
+from test_pipeline_contract import (
+    add_standalone_engine,
+    pipeline_hass,  # noqa: F401
+)
 from test_tts_fallback import StreamingFallback, wav_audio
 from test_tts_forward import Fallback, entity, text
 from test_tts_stream import capable
@@ -352,7 +355,7 @@ async def test_ha_stream_starts_before_first_server_audio(
     server = HeldServer(client)
     forward = entity(client, ledger, Fallback())
     forward._attr_name = "Early Start TTS"
-    await hass.data[DATA_COMPONENT].async_add_entities([forward])
+    await add_standalone_engine(hass.data[DATA_COMPONENT], forward)
     result = tts.async_create_stream(
         hass,
         forward.entity_id,
