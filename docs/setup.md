@@ -48,6 +48,8 @@ The [satellite reply test](verification.md#reply-start-before-slow-server-audio-
 
 The integration can use Assist satellites that have an `assist_satellite` entity and a compatible pipeline control on the same HA device. The pipeline control is a `select` entity with registry translation key `pipeline` or `pipeline_n`. ESPHome, Wyoming, and VoIP satellites can have these entities. These are setup requirements, not test results for other models.
 
+Use the standard firmware of the satellite. The project archived its optional [ESPHome firmware](https://github.com/legion-works/assist-live-esphome) on 2026-12-30.
+
 The integration cannot use a device without the two entities. A speaker that only has a `media_player` entity is not an Assist satellite.
 
 ### Voice PE wake sound

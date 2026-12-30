@@ -50,4 +50,4 @@
 | `LICENSE` | Full Apache-2.0 license |
 
 The HA app and server are not in this repository.
-The ESPHome component is in a different GPL-3.0 repository.
+The ESPHome component is in a different GPL-3.0 repository, which is archived.

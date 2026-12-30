@@ -63,6 +63,8 @@ The contract test [`tests/test_receipt_contract.py`](../tests/test_receipt_contr
 | `assist-live-server` | Server, PyPI client, containers, HA app | Apache-2.0 |
 | `assist-live-esphome` | ESPHome component and example configuration | GPL-3.0-or-later |
 
+The project archived `assist-live-esphome` on 2026-12-30. Satellites use their standard firmware. The text about the ESPHome component in this document is a record.
+
 The HA app must not go into the HACS repository.
 The project selects `2026.10.1` as the HA minimum.
 The CI matrix tests HA `2026.10.1`, `2026.10.4`, `2026.11.3`, and `2026.12.2`.
